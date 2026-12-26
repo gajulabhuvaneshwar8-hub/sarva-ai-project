@@ -1,0 +1,175 @@
+"""Typed, environment-based application configuration for SarvaAI."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_BACKEND_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and backend/.env."""
+
+    model_config = SettingsConfigDict(
+        env_file=_BACKEND_ENV_FILE,
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Application
+    app_name: str = "SarvaAI"
+    app_version: str = "0.1.0"
+    environment: Literal["development", "staging", "production", "test"] = "development"
+    debug: bool = False
+    log_level: str = "INFO"
+    api_v1_prefix: str = "/api/v1"
+
+    # CORS
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # Database (Supabase PostgreSQL / local PostgreSQL + pgvector)
+    database_url: str = (
+        "postgresql+asyncpg://sarvaai:sarvaai_dev_password@localhost:5432/sarvaai"
+    )
+    database_sync_url: str = (
+        "postgresql+psycopg://sarvaai:sarvaai_dev_password@localhost:5432/sarvaai"
+    )
+
+    # Security / Rate Limiting
+    secret_key: SecretStr = SecretStr("")
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
+    cookie_secure: bool = False
+    rate_limit_per_minute: int = Field(default=60, ge=1, le=10000)
+    auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
+
+    # Supabase Auth & JWT Verification
+    supabase_url: str = ""
+    supabase_anon_key: SecretStr = SecretStr("")
+    supabase_service_role_key: SecretStr = SecretStr("")
+    supabase_jwt_secret: SecretStr = SecretStr("")
+    supabase_jwt_audience: str = "authenticated"
+    supabase_jwks_url: str = ""
+
+    # AI Provider Configuration
+    ai_provider: Literal["gemini", "openai", "anthropic"] = "gemini"
+    ai_model: str = ""
+    ai_vision_model: str = ""
+    ai_embedding_model: str = ""
+    ai_embedding_dimensions: int = Field(default=768, ge=64, le=4096)
+    ai_request_timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0)
+    ai_max_retries: int = Field(default=2, ge=0, le=5)
+
+    # AI Provider Secrets
+    gemini_api_key: SecretStr = SecretStr("")
+    openai_api_key: SecretStr = SecretStr("")
+    anthropic_api_key: SecretStr = SecretStr("")
+
+    # External Providers
+    weather_provider: str = "open-meteo"
+    weather_api_key: SecretStr = SecretStr("")
+    weather_units: Literal["metric", "imperial"] = "metric"
+    search_provider: str = "tavily"
+    search_api_key: SecretStr = SecretStr("")
+
+    # Uploads & RAG Processing
+    max_upload_size_mb: int = Field(default=20, ge=1, le=200)
+    upload_storage_dir: str = "./uploads"
+    rag_chunk_size: int = Field(default=1000, ge=200, le=4000)
+    rag_chunk_overlap: int = Field(default=180, ge=0, le=1000)
+    rag_max_chunks_per_doc: int = Field(default=500, ge=10, le=5000)
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_min_similarity: float = Field(default=0.35, ge=0.0, le=1.0)
+    rag_processing_timeout_seconds: float = Field(default=60.0, ge=5.0, le=300.0)
+
+    # Code Sandbox
+    sandbox_service_url: str = ""
+    sandbox_auth_token: SecretStr = SecretStr("")
+    sandbox_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    sandbox_max_memory_mb: int = Field(default=256, ge=64, le=2048)
+    sandbox_max_output_bytes: int = Field(default=65536, ge=1024, le=1048576)
+
+    @field_validator("log_level")
+    @classmethod
+    def normalize_log_level(cls, value: str) -> str:
+        allowed = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        upper = value.upper()
+        if upper not in allowed:
+            raise ValueError(f"LOG_LEVEL must be one of {sorted(allowed)}")
+        return upper
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def resolved_jwks_url(self) -> str:
+        if self.supabase_jwks_url.strip():
+            return self.supabase_jwks_url.strip()
+        base = self.supabase_url.strip().rstrip("/")
+        if base:
+            return f"{base}/auth/v1/.well-known/jwks.json"
+        return ""
+
+    @property
+    def supabase_auth_configured(self) -> bool:
+        return bool(self.supabase_jwt_secret.get_secret_value().strip() or self.resolved_jwks_url)
+
+    def provider_status(self) -> dict[str, bool]:
+        """Return non-sensitive boolean flags indicating configured integrations."""
+        weather_provider = self.weather_provider.strip().lower()
+        weather_key_present = bool(self.weather_api_key.get_secret_value().strip())
+        weather_configured = (
+            weather_provider == "open-meteo"
+            or (weather_provider == "openweathermap" and weather_key_present)
+        )
+        return {
+            "secret_key": bool(self.secret_key.get_secret_value().strip()),
+            "supabase_auth": bool(
+                self.supabase_url.strip() and self.supabase_anon_key.get_secret_value().strip()
+            ),
+            "supabase_jwt_verification": self.supabase_auth_configured,
+            "supabase_jwt_secret": bool(self.supabase_jwt_secret.get_secret_value().strip()),
+            "supabase_jwks": bool(self.resolved_jwks_url),
+            "gemini_api_key": bool(self.gemini_api_key.get_secret_value().strip()),
+            "openai_api_key": bool(self.openai_api_key.get_secret_value().strip()),
+            "anthropic_api_key": bool(self.anthropic_api_key.get_secret_value().strip()),
+            "weather": weather_configured,
+            "weather_api_key": weather_key_present,
+            "search_api_key": bool(self.search_api_key.get_secret_value().strip()),
+            "sandbox_service_url": bool(self.sandbox_service_url.strip()),
+        }
+
+    def missing_credentials(self) -> list[str]:
+        """Return environment variable names for integrations not yet configured."""
+        labels = {
+            "supabase_auth": "SUPABASE_URL / SUPABASE_ANON_KEY",
+            "supabase_jwt_verification": "SUPABASE_JWT_SECRET (or SUPABASE_URL for JWKS)",
+            "gemini_api_key": "GEMINI_API_KEY",
+            "openai_api_key": "OPENAI_API_KEY",
+            "anthropic_api_key": "ANTHROPIC_API_KEY",
+            "search_api_key": "SEARCH_API_KEY",
+            "sandbox_service_url": "SANDBOX_SERVICE_URL",
+        }
+        status = self.provider_status()
+        missing = [env_name for key, env_name in labels.items() if not status.get(key, False)]
+        if self.weather_provider.strip().lower() == "openweathermap" and not status.get(
+            "weather_api_key", False
+        ):
+            missing.append("WEATHER_API_KEY")
+        return missing
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached Settings instance."""
+    return Settings()

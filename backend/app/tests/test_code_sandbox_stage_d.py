@@ -1,0 +1,234 @@
+"""Stage D (Phase 14) automated tests for isolated Code Sandbox integration."""
+
+from datetime import datetime, timedelta, timezone
+import importlib.util
+import os
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import jwt
+import pytest
+from httpx import AsyncClient
+
+from app.api.code import get_sandbox_client
+from app.config import Settings, get_settings
+from app.main import app
+from app.security.rate_limit import _auth_limiter, _global_limiter
+from app.services.code_sandbox.client import (
+    SandboxClient,
+    SandboxExecutionResult,
+    SandboxTimeoutError,
+)
+
+TEST_JWT_SECRET = "stage-d-test-secret-key-at-least-32-bytes!!"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _settings(**overrides) -> Settings:
+    defaults = {
+        "environment": "test",
+        "supabase_url": "https://example-project.supabase.co",
+        "supabase_anon_key": "public-key",
+        "supabase_jwt_secret": TEST_JWT_SECRET,
+        "supabase_jwt_audience": "authenticated",
+        "sandbox_service_url": "",
+        "sandbox_timeout_seconds": 5,
+        "sandbox_max_memory_mb": 256,
+        "sandbox_max_output_bytes": 2048,
+    }
+    defaults.update(overrides)
+    return Settings(**defaults)
+
+
+def _token() -> str:
+    return jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "aud": "authenticated",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=20),
+        },
+        TEST_JWT_SECRET,
+        algorithm="HS256",
+    )
+
+
+def _load_sandbox_server():
+    server_path = REPO_ROOT / "sandbox_service" / "server.py"
+    spec = importlib.util.spec_from_file_location("sandbox_server_mod", server_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(autouse=True)
+def _cleanup():
+    _global_limiter.reset()
+    _auth_limiter.reset()
+    yield
+    app.dependency_overrides.clear()
+    _global_limiter.reset()
+    _auth_limiter.reset()
+
+
+def test_backend_never_uses_exec_eval_or_subprocess() -> None:
+    app_dir = REPO_ROOT / "backend" / "app"
+    forbidden = ["exec(", "eval(", "import subprocess", "from subprocess"]
+    for py_file in app_dir.rglob("*.py"):
+        if "tests" in py_file.parts:
+            continue
+        content = py_file.read_text(encoding="utf-8")
+        for token in forbidden:
+            assert token not in content, f"Forbidden '{token}' found in {py_file}"
+
+
+def test_sandbox_container_hardening_config() -> None:
+    dockerfile = (REPO_ROOT / "sandbox_service" / "Dockerfile").read_text(encoding="utf-8")
+    compose = (REPO_ROOT / "docker-compose.sandbox.yml").read_text(encoding="utf-8")
+    assert "USER 10002:10002" in dockerfile
+    assert "read_only: true" in compose
+    assert "no-new-privileges:true" in compose
+    assert "ALL" in compose and "cap_drop" in compose
+    assert "internal: true" in compose
+    assert "pids_limit" in compose
+    assert "mem_limit" in compose
+
+
+async def test_code_endpoints_require_auth_and_fail_closed_503(
+    async_client: AsyncClient,
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    status_resp = await async_client.get("/api/v1/code/status")
+    assert status_resp.status_code == 200
+    assert status_resp.json()["configured"] is False
+
+    assert (
+        await async_client.post(
+            "/api/v1/code/validate", json={"language": "python", "code": "x = 1"}
+        )
+    ).status_code == 401
+    assert (
+        await async_client.post(
+            "/api/v1/code/execute", json={"language": "python", "code": "print(1)"}
+        )
+    ).status_code == 401
+
+    resp = await async_client.post(
+        "/api/v1/code/execute",
+        headers={"Authorization": f"Bearer {_token()}"},
+        json={"language": "python", "code": "print(1)"},
+    )
+    assert resp.status_code == 503
+    assert "SANDBOX_SERVICE_URL" in resp.json()["error"]["message"]
+
+
+async def test_code_validate_checks_ast_and_rejects_unsupported_language(
+    async_client: AsyncClient,
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    ok = await async_client.post(
+        "/api/v1/code/validate",
+        headers=headers,
+        json={"language": "python", "code": "print(2 + 2)"},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["valid"] is True
+
+    bad_syntax = await async_client.post(
+        "/api/v1/code/validate",
+        headers=headers,
+        json={"language": "python", "code": "def broken(:\n  pass"},
+    )
+    assert bad_syntax.status_code == 200
+    assert bad_syntax.json()["valid"] is False
+    assert bad_syntax.json()["error_line"] == 1
+
+    bad_lang = await async_client.post(
+        "/api/v1/code/execute",
+        headers=headers,
+        json={"language": "bash", "code": "echo hi"},
+    )
+    assert bad_lang.status_code == 422
+
+
+async def test_code_execute_sanitizes_response_and_maps_timeout(
+    async_client: AsyncClient,
+) -> None:
+    settings = _settings(sandbox_service_url="http://sandbox.internal:8080")
+    client = SandboxClient(settings)
+
+    class _FakeSandbox(SandboxClient):
+        async def execute(self, *, language, code, timeout_seconds=None):
+            return SandboxExecutionResult(
+                execution_id="exec-123",
+                status="completed",
+                stdout="4\n",
+                stderr="",
+                exit_code=0,
+                execution_time_ms=12,
+                language=language,
+                truncated=False,
+            )
+
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_sandbox_client] = lambda: _FakeSandbox(settings)
+    resp = await async_client.post(
+        "/api/v1/code/execute",
+        headers={"Authorization": f"Bearer {_token()}"},
+        json={"language": "python", "code": "print(2 + 2)"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "completed"
+    assert resp.json()["stdout"] == "4\n"
+
+    class _TimeoutSandbox(SandboxClient):
+        async def execute(self, *, language, code, timeout_seconds=None):
+            raise SandboxTimeoutError("Sandbox execution timed out after 5s.")
+
+    app.dependency_overrides[get_sandbox_client] = lambda: _TimeoutSandbox(settings)
+    t_resp = await async_client.post(
+        "/api/v1/code/execute",
+        headers={"Authorization": f"Bearer {_token()}"},
+        json={"language": "python", "code": "while True: pass"},
+    )
+    assert t_resp.status_code == 504
+    assert client.is_configured() is True
+
+
+def test_isolated_sandbox_worker_valid_syntax_timeout_output_and_secret_isolation() -> None:
+    mod = _load_sandbox_server()
+
+    # Valid Python
+    ok = mod.execute_python_isolated("print(2 + 2)", timeout_s=3, mem_mb=256, max_output_bytes=1024)
+    assert ok["status"] == "completed"
+    assert ok["exit_code"] == 0
+    assert ok["stdout"].strip() == "4"
+
+    # Syntax error
+    syn = mod.execute_python_isolated("def bad(:\n  pass", timeout_s=3, mem_mb=256, max_output_bytes=1024)
+    assert syn["status"] == "syntax_error"
+    assert syn["exit_code"] != 0
+
+    # Infinite loop timeout
+    to = mod.execute_python_isolated("while True:\n  pass", timeout_s=1, mem_mb=256, max_output_bytes=1024)
+    assert to["status"] == "timeout"
+
+    # Output size truncation
+    trunc = mod.execute_python_isolated("print('A' * 5000)", timeout_s=3, mem_mb=256, max_output_bytes=1024)
+    assert trunc["truncated"] is True
+    assert len(trunc["stdout"].encode("utf-8")) <= 1024
+
+    # Environment secret isolation
+    secret_marker = "TOP_SECRET_MARKER_DO_NOT_LEAK"
+    with patch.dict(os.environ, {"TEST_SECRET_KEY": secret_marker}):
+        sec = mod.execute_python_isolated(
+            "import os; print(os.environ.get('TEST_SECRET_KEY', 'ABSENT'))",
+            timeout_s=3,
+            mem_mb=256,
+            max_output_bytes=1024,
+        )
+    assert secret_marker not in sec["stdout"]
+    assert "ABSENT" in sec["stdout"]
