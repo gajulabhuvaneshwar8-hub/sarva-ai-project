@@ -3,7 +3,7 @@ import { AlertTriangle, CloudSun, ExternalLink, Loader2, Sprout } from "lucide-r
 import { useAuth } from "../contexts/AuthContext";
 import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { askAgricultureApi, fetchAgricultureStatus } from "../services/api";
+import { ApiError, askAgricultureApi, fetchAgricultureStatus } from "../services/api";
 import type { AgricultureAskResponse, AgricultureStatusResponse } from "../types/api";
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
@@ -13,6 +13,22 @@ import {
   LoadingSkeleton,
   StatusBanner,
 } from "../components/common/StateViews";
+
+function regionBadgeStyle(group?: string | null): string {
+  if (group === "telangana") {
+    return "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300";
+  }
+  if (group === "national") {
+    return "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300";
+  }
+  if (group === "andhra_pradesh" || group === "other_state") {
+    return "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300";
+  }
+  if (group === "international") {
+    return "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300";
+  }
+  return "border-surface-border bg-surface-bg text-ink-secondary";
+}
 
 export default function Agriculture() {
   useDocumentTitle("Agriculture AI");
@@ -53,7 +69,14 @@ export default function Agriculture() {
       setResult(data);
     } catch (err) {
       setResult(null);
-      setError(err instanceof Error ? err.message : "Agriculture request failed.");
+      if (err instanceof ApiError && err.status === 429) {
+        const waitNote = err.retryAfterSeconds
+          ? ` Please wait about ${err.retryAfterSeconds} second(s) before trying again.`
+          : " Please wait a moment before trying again.";
+        setError(`Rate limit reached: ${err.message}${waitNote}`);
+      } else {
+        setError(err instanceof Error ? err.message : "Agriculture request failed.");
+      }
     } finally {
       setLoading(false);
     }
@@ -204,6 +227,14 @@ export default function Agriculture() {
             />
           )}
 
+          {result.local_evidence_notice && (
+            <StatusBanner
+              tone="warning"
+              title="Local regional evidence unavailable"
+              description={result.local_evidence_notice}
+            />
+          )}
+
           {result.weather_context && (
             <section className="space-y-1.5 rounded-xl border border-surface-border bg-surface-card p-4 text-xs shadow-sm">
               <div className="flex flex-wrap items-center gap-3">
@@ -220,34 +251,82 @@ export default function Agriculture() {
                 </span>
                 <span className="text-ink-secondary">
                   {result.weather_context.provider} · Observed{" "}
-                  {new Date(result.weather_context.observation_timestamp).toLocaleString()}
+                  {result.weather_observation_ist
+                    ? `${new Date(result.weather_observation_ist).toLocaleString()} (IST)`
+                    : result.weather_context.observation_timestamp
+                      ? result.weather_context.observation_timestamp
+                      : "timestamp missing"}
+                  {result.weather_observation_utc &&
+                    ` · UTC ${new Date(result.weather_observation_utc).toISOString().replace("T", " ").slice(0, 16)}`}
                 </span>
-                {result.weather_stale && (
+                {result.weather_freshness_status === "stale" || result.weather_stale ? (
                   <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                     Stale (&gt;3h)
                   </span>
+                ) : result.weather_freshness_status === "uncertain" ? (
+                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                    Freshness Uncertain
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    Fresh
+                  </span>
                 )}
               </div>
+              {result.weather_freshness_note && (
+                <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                  Freshness note: {result.weather_freshness_note}
+                </p>
+              )}
               <p className="text-ink-secondary">
                 <strong>Rainfall forecast:</strong>{" "}
                 {result.rainfall_forecast_summary || "Unavailable for this request."}
               </p>
               <p className="text-[11px] text-ink-secondary">
-                Note: Current weather and forecasts are distinct from actual field conditions. Soil
-                moisture, standing water depth, and unmeasured local rainfall are unavailable.
+                Note: Provider-observed weather and forecasts are distinct from actual user-supplied
+                field conditions. Soil moisture, standing water depth, and unmeasured local rainfall
+                are unavailable unless provided.
               </p>
             </section>
           )}
 
-          {result.irrigation_detected &&
-            result.missing_field_info &&
-            result.missing_field_info.length > 0 && (
-              <StatusBanner
-                tone="warning"
-                title="Additional field information needed for irrigation decisions"
-                description={result.missing_field_info.join(" ")}
-              />
-            )}
+          {result.missing_field_info && result.missing_field_info.length > 0 && (
+            <StatusBanner
+              tone="warning"
+              title="Missing weather or farm-field information"
+              description={
+                (language === "both" || language === "te") &&
+                result.missing_info_telugu &&
+                result.missing_info_telugu.length > 0
+                  ? `${result.missing_field_info.join(" ")} — ${result.missing_info_telugu.join(" ")}`
+                  : result.missing_field_info.join(" ")
+              }
+            />
+          )}
+
+          {result.invalid_citations && result.invalid_citations.length > 0 && (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50/70 p-4 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <div className="space-y-1">
+                <p className="font-semibold">Invalid citation reference(s) detected</p>
+                <p>{result.invalid_citations.join(" ")}</p>
+              </div>
+            </div>
+          )}
+
+          {result.verification_incomplete && (
+            <StatusBanner
+              tone="warning"
+              title="Verification incomplete — not all claims could be checked"
+              description={
+                result.incomplete_reason ||
+                "Some actionable claims exceeded verification limits and remain unverified."
+              }
+            />
+          )}
 
           {result.bilingual_warnings && result.bilingual_warnings.length > 0 && (
             <StatusBanner
@@ -256,6 +335,16 @@ export default function Agriculture() {
               description={result.bilingual_warnings.join(" ")}
             />
           )}
+
+          {result.ai_available &&
+            (language === "both" || language === "te") &&
+            result.telugu_verification_notice && (
+              <StatusBanner
+                tone="info"
+                title="Telugu claim verification note"
+                description={result.telugu_verification_notice}
+              />
+            )}
 
           {result.ai_available && (
             <article className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-6 shadow-sm">
@@ -302,12 +391,34 @@ export default function Agriculture() {
 
           {result.claim_verifications && result.claim_verifications.length > 0 && (
             <section className="space-y-3 rounded-2xl border border-surface-border bg-surface-card p-5 shadow-sm">
-              <div className="space-y-0.5">
-                <h2 className="text-sm font-semibold text-ink-primary">
-                  Claim-Level Citation Verification ({result.claim_verifications.length})
-                </h2>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-ink-primary">
+                    Claim-Level Citation Verification ({result.claim_verifications.length})
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                    <span className="rounded-full border border-surface-border bg-surface-bg px-2 py-0.5 text-ink-primary">
+                      Detected: {result.total_claims_detected ?? result.claim_verifications.length}
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 ${
+                        !result.verification_incomplete &&
+                        (result.unverified_claims_count ?? 0) === 0 &&
+                        (result.invalid_citations?.length ?? 0) === 0 &&
+                        (result.bilingual_warnings?.length ?? 0) === 0
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                      }`}
+                    >
+                      Verified: {result.verified_claims_count ?? 0}
+                    </span>
+                    <span className="rounded-full border border-surface-border bg-surface-bg px-2 py-0.5 text-ink-secondary">
+                      Unverified: {result.unverified_claims_count ?? 0}
+                    </span>
+                  </div>
+                </div>
                 <p className="text-xs text-ink-secondary">
-                  Each recommendation is checked against retrieved source excerpts — an official
+                  Each actionable claim is checked against retrieved source excerpts — an official
                   domain alone never marks a claim as supported.
                 </p>
               </div>
@@ -337,6 +448,46 @@ export default function Agriculture() {
                         {cv.cited_indices.length > 0 &&
                           ` · Citations: ${cv.cited_indices.map((i) => `[${i}]`).join(", ")}`}
                       </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                        {cv.region_label && (
+                          <span className={`rounded-full border px-2 py-0.5 font-semibold ${regionBadgeStyle(cv.region_group)}`}>
+                            {cv.region_label}
+                          </span>
+                        )}
+                        {cv.crop && (
+                          <span className="rounded-full border border-surface-border bg-surface-card px-2 py-0.5 text-ink-secondary">
+                            Crop: {cv.crop}
+                          </span>
+                        )}
+                        {cv.growth_stage && (
+                          <span className="rounded-full border border-surface-border bg-surface-card px-2 py-0.5 text-ink-secondary">
+                            Stage: {cv.growth_stage}
+                          </span>
+                        )}
+                        {cv.quantities_checked && cv.quantities_checked.length > 0 && (
+                          <span className="rounded-full border border-surface-border bg-surface-card px-2 py-0.5 font-mono text-ink-secondary">
+                            Checked: {cv.quantities_checked.join(", ")}
+                          </span>
+                        )}
+                      </div>
+                      {cv.supporting_source_url && cv.supporting_source_title && (
+                        <p className="text-[11px] text-ink-secondary">
+                          Supporting source:{" "}
+                          <a
+                            href={cv.supporting_source_url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="font-medium text-brand-primary hover:underline"
+                          >
+                            {cv.supporting_source_title}
+                          </a>
+                        </p>
+                      )}
+                      {cv.supporting_passage && (
+                        <blockquote className="rounded-lg border-l-2 border-brand-primary bg-surface-card px-3 py-1.5 text-[11px] italic text-ink-primary">
+                          “{cv.supporting_passage}”
+                        </blockquote>
+                      )}
                     </li>
                   );
                 })}
@@ -369,11 +520,18 @@ export default function Agriculture() {
                         [{src.index}] {src.title}
                         <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       </a>
-                      {src.source_tier && (
-                        <span className="rounded-full border border-surface-border bg-surface-bg px-2.5 py-0.5 text-[10px] font-semibold text-ink-primary">
-                          {src.source_tier}
-                        </span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {src.region_label && (
+                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${regionBadgeStyle(src.region_group)}`}>
+                            {src.region_label}
+                          </span>
+                        )}
+                        {src.source_tier && (
+                          <span className="rounded-full border border-surface-border bg-surface-bg px-2.5 py-0.5 text-[10px] font-semibold text-ink-primary">
+                            {src.source_tier}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <p className="text-[11px] text-ink-secondary">
                       <span className="font-mono">{src.domain || src.source}</span>
@@ -384,6 +542,11 @@ export default function Agriculture() {
                         : " · No verified claim matched"}
                     </p>
                     <p className="text-xs leading-relaxed text-ink-secondary">{src.snippet}</p>
+                    {src.region_note && (
+                      <p className="text-[11px] text-ink-secondary/90">
+                        Region note: {src.region_note}
+                      </p>
+                    )}
                     {src.relevance_factors && src.relevance_factors.length > 0 && (
                       <p className="text-[11px] text-ink-secondary/80">
                         Relevance details: {src.relevance_factors.join(" · ")}

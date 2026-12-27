@@ -3,10 +3,11 @@
 from abc import ABC, abstractmethod
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import re
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -101,6 +102,8 @@ class CurrentWeather:
     observation_timestamp: str
     units: str
     provider: str
+    timezone: str | None = None
+    timezone_offset_seconds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -166,9 +169,47 @@ def wmo_code_to_condition(code: int | float | None) -> tuple[str, str]:
 
 
 def _unix_to_iso(ts: int | float | None) -> str:
+    """Convert Unix epoch seconds to timezone-aware UTC ISO-8601; never invent current time."""
     if ts is None:
-        return datetime.now(timezone.utc).isoformat()
-    return datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat()
+        return ""
+    try:
+        return datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def normalize_observation_timestamp(
+    raw_time: str | None,
+    *,
+    tz_name: str | None = None,
+    tz_offset_seconds: int | None = None,
+) -> str:
+    """Attach explicit source timezone/offset to a naive provider observation timestamp.
+
+    - Never interprets a naive local timestamp as UTC.
+    - Never fabricates the current time when the timestamp is missing.
+    - Preserves already timezone-aware timestamps verbatim (normalized to ISO-8601).
+    """
+    if not raw_time or not str(raw_time).strip():
+        return ""
+    text = str(raw_time).strip()
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if dt.tzinfo is not None:
+        return dt.isoformat()
+    if tz_name and tz_name.strip():
+        try:
+            dt = dt.replace(tzinfo=ZoneInfo(tz_name.strip()))
+            return dt.isoformat()
+        except ZoneInfoNotFoundError:
+            pass
+    if tz_offset_seconds is not None:
+        dt = dt.replace(tzinfo=timezone(timedelta(seconds=int(tz_offset_seconds))))
+        return dt.isoformat()
+    # Ambiguous naive timestamp: return untouched so downstream marks freshness as uncertain.
+    return text
 
 
 def _safe_list_value(values: Any, index: int) -> Any:
@@ -405,7 +446,14 @@ class OpenMeteoProvider(WeatherProvider):
             raise WeatherRequestError("Open-Meteo response missing temperature data.")
 
         condition, description = wmo_code_to_condition(current.get("weather_code"))
-        obs_time = str(current.get("time") or datetime.now(timezone.utc).isoformat())
+        tz_offset = _safe_int(data.get("utc_offset_seconds"))
+        tz_name = str(data["timezone"]) if data.get("timezone") is not None else location.timezone
+        raw_obs = current.get("time")
+        obs_time = normalize_observation_timestamp(
+            str(raw_obs) if raw_obs is not None else None,
+            tz_name=tz_name,
+            tz_offset_seconds=tz_offset,
+        )
 
         return CurrentWeather(
             city=location.name,
@@ -421,6 +469,8 @@ class OpenMeteoProvider(WeatherProvider):
             observation_timestamp=obs_time,
             units=safe_units,
             provider=self.provider_name,
+            timezone=tz_name,
+            timezone_offset_seconds=tz_offset,
         )
 
     async def get_forecast(self, city: str, units: str = "metric") -> WeatherForecast:
@@ -572,6 +622,8 @@ class OpenWeatherMapProvider(WeatherProvider):
         if "temp" not in main:
             raise WeatherRequestError("Weather provider response missing temperature data.")
 
+        tz_offset_raw = data.get("timezone")
+        tz_offset = _safe_int(tz_offset_raw)
         return CurrentWeather(
             city=str(data.get("name") or clean_city),
             country=(data.get("sys") or {}).get("country"),
@@ -586,6 +638,8 @@ class OpenWeatherMapProvider(WeatherProvider):
             observation_timestamp=_unix_to_iso(data.get("dt")),
             units=safe_units,
             provider=self.provider_name,
+            timezone="UTC" if data.get("dt") is not None else None,
+            timezone_offset_seconds=tz_offset,
         )
 
     async def get_forecast(self, city: str, units: str = "metric") -> WeatherForecast:

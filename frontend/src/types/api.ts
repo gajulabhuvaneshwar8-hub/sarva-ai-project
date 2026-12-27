@@ -192,6 +192,8 @@ export interface CurrentWeatherResponse {
   observation_timestamp: string;
   units: "metric" | "imperial";
   provider: string;
+  timezone?: string | null;
+  timezone_offset_seconds?: number | null;
 }
 
 export interface ForecastItemResponse {
@@ -264,6 +266,12 @@ export interface AgricultureSourceItem {
   relevance_factors?: string[];
   supports_claims?: number[];
   published_at: string | null;
+  region_level?: string;
+  region_label?: string;
+  region_group?: "telangana" | "andhra_pradesh" | "other_state" | "national" | "international" | "secondary" | "unverified" | string;
+  region_rank?: number;
+  is_telangana_specific?: boolean;
+  region_note?: string | null;
 }
 
 export interface AgricultureRejectedSourceItem {
@@ -281,6 +289,13 @@ export interface AgricultureClaimVerificationItem {
   cited_indices: number[];
   reason: string;
   quantities_checked: string[];
+  supporting_source_title?: string | null;
+  supporting_source_url?: string | null;
+  supporting_passage?: string | null;
+  crop?: string | null;
+  growth_stage?: string | null;
+  region_label?: string | null;
+  region_group?: string | null;
 }
 
 export interface AgricultureAskResponse {
@@ -298,12 +313,29 @@ export interface AgricultureAskResponse {
   sources: AgricultureSourceItem[];
   rejected_sources?: AgricultureRejectedSourceItem[];
   claim_verifications?: AgricultureClaimVerificationItem[];
+  total_claims_detected?: number;
+  verified_claims_count?: number;
+  unverified_claims_count?: number;
+  verification_incomplete?: boolean;
+  incomplete_reason?: string | null;
   bilingual_warnings?: string[];
+  invalid_citations?: string[];
+  telugu_verification_notice?: string | null;
   weather_context: CurrentWeatherResponse | null;
   weather_stale?: boolean;
+  weather_freshness_status?: "fresh" | "stale" | "uncertain";
+  weather_observation_utc?: string | null;
+  weather_observation_ist?: string | null;
+  weather_freshness_note?: string | null;
   rainfall_forecast_summary?: string | null;
   irrigation_detected?: boolean;
   missing_field_info?: string[];
+  missing_weather_info?: string[];
+  missing_crop_info?: string[];
+  missing_soil_irrigation_info?: string[];
+  missing_info_telugu?: string[];
+  local_evidence_available?: boolean;
+  local_evidence_notice?: string | null;
   unavailable_integrations: string[];
   model_name: string | null;
 }

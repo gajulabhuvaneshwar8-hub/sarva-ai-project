@@ -1,6 +1,6 @@
 """Protected Agriculture Assistant API endpoints (/api/v1/agriculture)."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.config import Settings, get_settings
 from app.schemas.agriculture import (
@@ -12,7 +12,7 @@ from app.schemas.agriculture import (
     AgricultureStatusResponse,
 )
 from app.schemas.weather import CoordinatesResponse, CurrentWeatherResponse
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import enforce_rate_limit, rate_limit_dependency
 from app.security.supabase_auth import AuthenticatedUser, get_current_user
 from app.services.agriculture.service import ask_agriculture
 from app.services.ai.providers import (
@@ -60,10 +60,14 @@ async def agriculture_status(
 
 @router.post("/ask", response_model=AgricultureAskResponse)
 async def agriculture_ask(
+    request: Request,
     payload: AgricultureAskRequest,
     _auth_user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> AgricultureAskResponse:
+    # Enforce dedicated per-user agriculture rate limit strictly AFTER JWT auth sets user_id.
+    enforce_rate_limit(request, settings, scope="agriculture")
+
     question = payload.question.strip()
     if len(question) < 3:
         raise HTTPException(
@@ -129,6 +133,8 @@ async def agriculture_ask(
             observation_timestamp=w.observation_timestamp,
             units=w.units,
             provider=w.provider,
+            timezone=w.timezone,
+            timezone_offset_seconds=w.timezone_offset_seconds,
         )
 
     claim_items = [
@@ -139,6 +145,13 @@ async def agriculture_ask(
             cited_indices=cv.cited_indices,
             reason=cv.reason,
             quantities_checked=cv.quantities_checked,
+            supporting_source_title=cv.supporting_source_title,
+            supporting_source_url=cv.supporting_source_url,
+            supporting_passage=cv.supporting_passage,
+            crop=cv.crop,
+            growth_stage=cv.growth_stage,
+            region_label=cv.region_label,
+            region_group=cv.region_group,
         )
         for idx, cv in enumerate(answer.claim_verifications, start=1)
     ]
@@ -167,6 +180,12 @@ async def agriculture_ask(
             relevance_factors=a.relevance_factors,
             supports_claims=supports_map.get(idx, []),
             published_at=a.source.published_at,
+            region_level=a.region_level,
+            region_label=a.region_label,
+            region_group=a.region_group,
+            region_rank=a.region_rank,
+            is_telangana_specific=a.is_telangana_specific,
+            region_note=a.region_note,
         )
         for idx, a in enumerate(answer.accepted_assessments, start=1)
     ]
@@ -193,12 +212,30 @@ async def agriculture_ask(
         sources=sources,
         rejected_sources=rejected,
         claim_verifications=claim_items,
+        total_claims_detected=answer.total_claims_detected,
+        verified_claims_count=answer.verified_claims_count,
+        unverified_claims_count=answer.unverified_claims_count,
+        verification_incomplete=answer.verification_incomplete,
+        incomplete_reason=answer.incomplete_reason,
+        unverified_reason_counts=answer.unverified_reason_counts,
         bilingual_warnings=answer.bilingual_warnings,
+        invalid_citations=answer.invalid_citations,
+        telugu_verification_notice=answer.telugu_verification_notice,
         weather_context=weather_resp,
         weather_stale=answer.weather_stale,
+        weather_freshness_status=answer.weather_freshness_status,  # type: ignore[arg-type]
+        weather_observation_utc=answer.weather_observation_utc,
+        weather_observation_ist=answer.weather_observation_ist,
+        weather_freshness_note=answer.weather_freshness_note,
         rainfall_forecast_summary=answer.rainfall_forecast_summary,
         irrigation_detected=answer.irrigation_detected,
         missing_field_info=answer.missing_field_info,
+        missing_weather_info=answer.missing_weather_info,
+        missing_crop_info=answer.missing_crop_info,
+        missing_soil_irrigation_info=answer.missing_soil_irrigation_info,
+        missing_info_telugu=answer.missing_info_telugu,
+        local_evidence_available=answer.local_evidence_available,
+        local_evidence_notice=answer.local_evidence_notice,
         unavailable_integrations=answer.unavailable_integrations,
         model_name=answer.model_name,
     )

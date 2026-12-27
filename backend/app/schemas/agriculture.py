@@ -45,6 +45,12 @@ class AgricultureSourceItem(BaseModel):
     relevance_factors: list[str] = Field(default_factory=list)
     supports_claims: list[int] = Field(default_factory=list)
     published_at: str | None = None
+    region_level: str = "low_unverified"
+    region_label: str = "Unverified / Unknown Region"
+    region_group: str = "unverified"
+    region_rank: int = 1
+    is_telangana_specific: bool = False
+    region_note: str | None = None
 
 
 class AgricultureRejectedSourceItem(BaseModel):
@@ -62,6 +68,13 @@ class AgricultureClaimVerificationItem(BaseModel):
     cited_indices: list[int] = Field(default_factory=list)
     reason: str
     quantities_checked: list[str] = Field(default_factory=list)
+    supporting_source_title: str | None = None
+    supporting_source_url: str | None = None
+    supporting_passage: str | None = None
+    crop: str | None = None
+    growth_stage: str | None = None
+    region_label: str | None = None
+    region_group: str | None = None
 
 
 class AgricultureAskResponse(BaseModel):
@@ -75,11 +88,29 @@ class AgricultureAskResponse(BaseModel):
     sources: list[AgricultureSourceItem]
     rejected_sources: list[AgricultureRejectedSourceItem] = Field(default_factory=list)
     claim_verifications: list[AgricultureClaimVerificationItem] = Field(default_factory=list)
+    total_claims_detected: int = 0
+    verified_claims_count: int = 0
+    unverified_claims_count: int = 0
+    verification_incomplete: bool = False
+    incomplete_reason: str | None = None
+    unverified_reason_counts: dict[str, int] = Field(default_factory=dict)
     bilingual_warnings: list[str] = Field(default_factory=list)
+    invalid_citations: list[str] = Field(default_factory=list)
+    telugu_verification_notice: str | None = None
     weather_context: CurrentWeatherResponse | None = None
     weather_stale: bool = False
+    weather_freshness_status: Literal["fresh", "stale", "uncertain"] = "uncertain"
+    weather_observation_utc: str | None = None
+    weather_observation_ist: str | None = None
+    weather_freshness_note: str | None = None
     rainfall_forecast_summary: str | None = None
     irrigation_detected: bool = False
     missing_field_info: list[str] = Field(default_factory=list)
+    missing_weather_info: list[str] = Field(default_factory=list)
+    missing_crop_info: list[str] = Field(default_factory=list)
+    missing_soil_irrigation_info: list[str] = Field(default_factory=list)
+    missing_info_telugu: list[str] = Field(default_factory=list)
+    local_evidence_available: bool = False
+    local_evidence_notice: str | None = None
     unavailable_integrations: list[str]
     model_name: str | None = None

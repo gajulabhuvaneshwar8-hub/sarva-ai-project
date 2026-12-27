@@ -30,6 +30,8 @@ class CurrentWeatherResponse(BaseModel):
     observation_timestamp: str
     units: str
     provider: str
+    timezone: str | None = None
+    timezone_offset_seconds: int | None = None
 
 
 class ForecastItemResponse(BaseModel):

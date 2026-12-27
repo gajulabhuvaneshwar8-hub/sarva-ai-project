@@ -43,12 +43,19 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, ""
 export class ApiError extends Error {
   status: number;
   code: string;
+  retryAfterSeconds: number | null;
 
-  constructor(message: string, status: number, code = "api_error") {
+  constructor(
+    message: string,
+    status: number,
+    code = "api_error",
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -83,7 +90,10 @@ export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise
     } catch {
       // Keep default error message if body is not JSON
     }
-    throw new ApiError(message, response.status, code);
+    const retryHeader = response.headers.get("Retry-After");
+    const parsedRetry = retryHeader ? Number.parseInt(retryHeader, 10) : NaN;
+    const retryAfter = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
+    throw new ApiError(message, response.status, code, retryAfter);
   }
 
   if (response.status === 204) {
@@ -205,7 +215,10 @@ export async function streamChatMessage(
     } catch {
       // keep fallback message
     }
-    throw new ApiError(message, response.status, code);
+    const retryHeader = response.headers.get("Retry-After");
+    const parsedRetry = retryHeader ? Number.parseInt(retryHeader, 10) : NaN;
+    const retryAfter = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
+    throw new ApiError(message, response.status, code, retryAfter);
   }
 
   const reader = response.body.getReader();
@@ -374,7 +387,10 @@ export async function uploadDatasetApi(
     } catch {
       // keep default
     }
-    throw new ApiError(message, response.status, code);
+    const retryHeader = response.headers.get("Retry-After");
+    const parsedRetry = retryHeader ? Number.parseInt(retryHeader, 10) : NaN;
+    const retryAfter = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
+    throw new ApiError(message, response.status, code, retryAfter);
   }
   return (await response.json()) as DatasetAnalysisResponse;
 }

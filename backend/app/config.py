@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     rate_limit_per_minute: int = Field(default=60, ge=1, le=10000)
     auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
+    agriculture_rate_limit_per_minute: int = Field(default=10, ge=1, le=1000)
+    trust_proxy_headers: bool = False
+    # Optional shared Redis/Upstash REST credentials for multi-worker distributed rate limiting.
+    redis_rest_url: SecretStr = SecretStr("")
+    redis_rest_token: SecretStr = SecretStr("")
+    redis_rate_limit_timeout_seconds: float = Field(default=2.0, ge=0.2, le=10.0)
+    rate_limit_fail_closed_in_production: bool = True
 
     # Supabase Auth & JWT Verification
     supabase_url: str = ""

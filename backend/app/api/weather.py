@@ -114,6 +114,8 @@ async def weather_current(
         observation_timestamp=data.observation_timestamp,
         units=data.units,
         provider=data.provider,
+        timezone=data.timezone,
+        timezone_offset_seconds=data.timezone_offset_seconds,
     )
 
 
