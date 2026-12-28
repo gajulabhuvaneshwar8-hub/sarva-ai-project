@@ -876,8 +876,8 @@ async def test_p02_telugu_dosage_in_additional_section_is_blocked() -> None:
     assert ans.high_risk_detected is True
     assert "2 ml" not in ans.sections["additional"]
     assert (
-        DOSAGE_BLOCK_NOTICE_TE in ans.sections["additional"]
-        or PESTICIDE_LABEL_BLOCK_NOTICE_TE in ans.sections["additional"]
+        DOSAGE_BLOCK_NOTICE_EN in ans.sections["additional"]
+        or PESTICIDE_LABEL_BLOCK_NOTICE_EN in ans.sections["additional"]
     )
     assert "Monitor paddy leaves closely" in ans.sections["english"]
 

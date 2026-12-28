@@ -1,6 +1,6 @@
 """Grounded Agriculture Assistant service reusing AI, Research, and Weather services."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import logging
 import re
@@ -15,6 +15,7 @@ from app.services.agriculture.grounding import (
     _canonical_crop,
     _crops_mentioned_in_text,
     _detect_subject,
+    _extract_bilingual_quantities,
     _extract_unit_values,
     _qty_to_base,
     assess_agri_source,
@@ -197,9 +198,10 @@ _CHEMICAL_ACTIVE_EN_PATTERN = (
     r"pesticides?|insecticides?|fungicides?|herbicides?|weedicides?|acaricides?|"
     r"bactericides?|nematicides?|agrochemicals?|fertilizers?|fertilisers?|micronutrients?|"
     r"urea|dap|mop|npk|ssp|potash|muriate of potash|ammonium sulphate|ammonium sulfate|"
-    r"calcium nitrate|magnesium sulphate|zinc sulphate|zinc sulfate|zinc|boron|borax|"
+    r"calcium nitrate|calcium chloride|magnesium sulphate|zinc sulphate|zinc sulfate|zinc|boron|borax|"
+    r"kno3|potassium nitrate|potassium chloride|sop|wsf|water[\s-]soluble fertilizer|"
     r"ferrous|iron sulphate|gypsum|sulphur|sulfur|"
-    r"19[-:]19[-:]19|10[-:]26[-:]26|20[-:]20[-:]0[-:]13|12[-:]32[-:]16|"
+    r"19[-:]19[-:]19|10[-:]26[-:]26|20[-:]20[-:]0[-:]13|12[-:]32[-:]16|13[-:]0[-:]45|0[-:]52[-:]34|0[-:]0[-:]50|12[-:]61[-:]0|"
     r"glyphosate|paraquat|atrazine|pendimethalin|2,4-d|bispyribac-sodium|bispyribac|"
     r"butachlor|pretilachlor|metribuzin|oxyfluorfen|"
     r"chlorpyrifos|monocrotophos|imidacloprid|imida|carbendazim|"
@@ -216,7 +218,8 @@ _CHEMICAL_TERM_TE_PATTERN = (
     r"(?:"
     r"పురుగుమందు(?:లు)?|శిలీంధ్రనాశని|శిలీంధ్రనాశనులు|కలుపు\s*మందు|కలుపునాశని|"
     r"మందు(?:లు)?|రసాయన(?:ం|ాలు)|సూక్ష్మ\s*పోషకాలు|"
-    r"ఎరువు(?:లు)?|యూరియా|డీఏపీ|డిఎపి|ఎంఓపీ|ఎన్పీకే|పొటాష్|జింక్|బోరాన్|గంధకం|సల్ఫర్|వేప\s*నూనె|"
+    r"ఎరువు(?:లు)?|యూరియా|డీఏపీ|డిఎపి|ఎంఓపీ|ఎన్పీకే|పొటాష్|పొటాషియం\s*నైట్రేట్|పొటాషియం|"
+    r"కెఎన్‌ఓ3|కేఎన్‌ఓ3|క్యాల్షియం|జింక్|బోరాన్|గంధకం|సల్ఫర్|వేప\s*నూనె|"
     r"మోతాదు|క్లోర్‌పైరిఫాస్|ఇమిడాక్లోప్రిడ్|కార్బెండజిమ్|మాంకోజెబ్|ట్రైసైక్లజోల్|"
     r"అట్రాజిన్|పెండిమెథాలిన్|బుటాక్లోర్|ప్రెటిలాక్లోర్|ఫిప్రోనిల్|ఎమామెక్టిన్|"
     r"స్పైనోసాడ్|థయామెథాక్సామ్|ప్రోపికోనజోల్|గ్లైఫోసేట్|థయోఫనేట్"
@@ -284,7 +287,7 @@ _SIMPLE_DOSAGE_EN_RE = re.compile(
     r"(?<![a-zA-Z0-9])"
     r"\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?\s*"
     r"(?:(?:ml|g|gm|grams?|kg|l|liters?|litres?|tbsp|tsp|tablespoons?|teaspoons?|ppm)\b|%)"
-    r"(?=\s*(?:in|per|of|for|urea|dap|mop|npk|potash|neem|spray|apply|mix|solution|foliar|water|plant|acre|ha|hectare|seed|soil|[.,;:\[]|$))",
+    r"(?=\s*(?:in|per|of|for|urea|dap|mop|npk|potash|kno3|potassium|calcium|magnesium|zinc|boron|sulphur|sulfur|13[-:]0[-:]45|19[-:]19[-:]19|neem|spray|apply|mix|solution|foliar|water|plant|acre|ha|hectare|seed|soil|[.,;:\[]|$))",
     re.IGNORECASE,
 )
 
@@ -693,30 +696,426 @@ def _has_simple_dosage_match(seg: str) -> bool:
     return False
 
 
-def sanitize_chemical_dosages(
+TRAP_BLOCK_NOTICE_EN = (
+    "[Trap quantity blocked for safety: unsupported or crop-unverified sticky/pheromone trap rate removed. "
+    "Verify the recommended trap density with your local agricultural university/KVK advisory before installing.]"
+)
+
+TRAP_BLOCK_NOTICE_TE = (
+    "[ట్రాప్ సంఖ్య భద్రత కోసం నిలిపివేయబడింది: పంట-నిర్దిష్ట ఆధారం లేని జిగురు/ఫెరోమోన్ ట్రాప్ సంఖ్య తొలగించబడింది. "
+    "ఏర్పాటు చేసే ముందు స్థానిక వ్యవసాయ విశ్వవిద్యాలయం/KVK సలహాను తనిఖీ చేయండి.]"
+)
+
+_TRAP_QTY_EN_RE = re.compile(
+    r"(?<![a-zA-Z0-9])\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?\s*"
+    r"(?:(?:sticky|pheromone|light|yellow)\s+)?traps?\s*(?:/|per)\s*(?:acre|ha|hectare)\b",
+    re.IGNORECASE,
+)
+
+_TRAP_QTY_TE_RE = re.compile(
+    r"(?:[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?\s*"
+    r"(?:జిగురు\s*|ఫెరోమోన్\s*|లైట్\s*)?(?:ట్రాప్స్?|ఎరలు|ఉచ్చులు)\s*(?:/|ఎకరానికి|హెక్టారుకు)|"
+    r"(?:ఎకరానికి|హెక్టారుకు)\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?\s*"
+    r"(?:జిగురు\s*|ఫెరోమోన్\s*|లైట్\s*)?(?:ట్రాప్స్?|ఎరలు|ఉచ్చులు))",
+    re.IGNORECASE,
+)
+
+
+_TRAP_TYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("sticky", re.compile(r"\bsticky\b|జిగురు", re.I)),
+    ("pheromone", re.compile(r"\bpheromone\b|ఫెరోమోన్", re.I)),
+    ("light", re.compile(r"\blight\s+traps?\b|లైట్\s*(?:ట్రాప్|ఎర)", re.I)),
+    ("yellow", re.compile(r"\byellow\b|పసుపు", re.I)),
+)
+
+
+def _extract_trap_types(text: str) -> frozenset[str]:
+    return frozenset(name for name, pat in _TRAP_TYPE_PATTERNS if pat.search(text or ""))
+
+
+@dataclass(frozen=True)
+class _TrapPurpose:
+    has_purpose: bool
+    modes: frozenset[str]
+    pest_tokens: frozenset[str]
+    ambiguous: bool = False
+
+
+_TRAP_PURPOSE_MODE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("mass_trapping", re.compile(r"\bmass[\s-]+trapp?(?:ing|s)?\b", re.I)),
+    ("mating_disruption", re.compile(r"\bmating[\s-]+disruption\b", re.I)),
+    ("attract_and_kill", re.compile(r"\battract(?:ing)?\s+and\s+(?:kill|trap)(?:ping)?\b", re.I)),
+    ("monitoring", re.compile(r"\bmonitor(?:ing|s|ed)?\b", re.I)),
+    ("scouting", re.compile(r"\bscout(?:ing)?\b", re.I)),
+    ("surveillance", re.compile(r"\bsurveillance\b", re.I)),
+    ("detection", re.compile(r"\bdetect(?:ion|ing|s)?\b", re.I)),
+    ("trapping", re.compile(r"\btrapp?(?:ing|s)?\b|\bcatch(?:ing)?\b|\battract(?:ing)?\b", re.I)),
+    ("control", re.compile(r"\bcontrol(?:ling|s)?\b", re.I)),
+    ("management", re.compile(r"\bmanag(?:e|ement|ing|es)\b", re.I)),
+)
+
+_TRAP_PURPOSE_STOPWORDS = frozenset({
+    "of", "the", "a", "an", "and", "or", "to", "for", "against", "targeting",
+    "by", "with", "into", "their", "its", "this", "that", "these", "those",
+    "purpose", "purposes", "use", "used", "using", "help", "helps",
+})
+
+_TRAP_MULTIWORD_ALIASES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bbrown\s+planthoppers?\b", re.I), "bph"),
+    (re.compile(r"\bwhite[\s-]+backed\s+planthoppers?\b", re.I), "wbph"),
+)
+
+_TRAP_PURE_DURATION_RE = re.compile(
+    r"^(?:about\s+|approximately\s+|around\s+)?(?:\d+|one|two|three|four|five|six|seven|a|an|"
+    r"few|several|entire|whole|full|this|each|every)\s+"
+    r"(?:day|days|week|weeks|month|months|hour|hours|season|seasons|year|years)(?:\s+only)?$",
+    re.I,
+)
+
+_TRAP_TRAILING_PURPOSE_RE = re.compile(
+    r"\b(?:used\s+for|intended\s+for|meant\s+for|for|to|against|targeting)\s+"
+    r"(?P<purpose>[^.;:\[\]\(\n]+?)"
+    r"(?=\s+(?:in|at|during|across|around|under|throughout|from|before|after|until|per|while|when|where|so\s+that|"
+    r"which|and\s+(?:also\s+)?(?:install|place|use|set|apply|spray|keep|hang|replace|change|check|inspect|"
+    r"maintain|remove|clean|tie|fix|record|count|empty|suspend|adjust|reposition|\d+))\b"
+    r"|\s*,\s+(?:install|place|use|set|keep|hang|replace|change|check|inspect|maintain|remove|clean|tie|fix|"
+    r"record|count|empty|suspend|adjust|reposition|and|then|which|where|at|in|during)\b"
+    r"|\s+for\s+(?:\d+|one|two|three|a|an)\s+(?:day|days|week|weeks|month|months|hour|hours|season|seasons)\b"
+    r"|\s*[.;:\[\]\(\n]|$)",
+    re.I,
+)
+
+_TRAP_LEADING_PURPOSE_RE = re.compile(
+    r"(?:^\s*|[.;:\n]\s*)(?:for|to|against|targeting)\s+(?P<purpose>[^,;\[\]\n]+?)\s*,",
+    re.I,
+)
+
+_TRAP_AFTER_DASH_OR_PAREN_RE = re.compile(
+    r"^\s*(?:\(\s*(?P<paren>[^)\[\]\n]+?)\s*\)|(?:—|–|-\s+|:)\s*(?P<dash>[^.;\[\]\n]+))",
+    re.I,
+)
+
+_TRAP_NON_PURPOSE_TAG_RE = re.compile(
+    r"^(?:in|at|during|on|from|before|after|until|per|every|about|approx\.?|approximately)\b|"
+    r"^(?:flowering|vegetative|tillering|panicle|booting|nursery|seedling|harvest|kharif|rabi|zaid)\b",
+    re.I,
+)
+
+
+def _normalize_trap_purpose_token(token: str) -> str:
+    t = token.lower().strip("'-_ ")
+    if len(t) > 4 and t.endswith("ies"):
+        return t[:-3] + "y"
+    if len(t) > 3 and t.endswith("s") and not t.endswith(("ss", "us", "is")):
+        return t[:-1]
+    return t
+
+
+def _parse_trap_purpose_phrase(raw: str) -> _TrapPurpose | None:
+    """Parse a single extracted purpose clause into modes and normalized pest/target tokens."""
+    cleaned = _CITATION_RE.sub(" ", raw or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,;:-–—.")
+    if not cleaned:
+        return _TrapPurpose(has_purpose=True, modes=frozenset(), pest_tokens=frozenset(), ambiguous=True)
+    if _TRAP_PURE_DURATION_RE.match(cleaned):
+        return None
+    if re.search(r"[^\x00-\x7f]", cleaned):
+        return _TrapPurpose(has_purpose=True, modes=frozenset(), pest_tokens=frozenset(), ambiguous=True)
+
+    remaining = cleaned
+    for alias_re, canonical in _TRAP_MULTIWORD_ALIASES:
+        remaining = alias_re.sub(f" {canonical} ", remaining)
+
+    modes: set[str] = set()
+    for mode_name, pat in _TRAP_PURPOSE_MODE_PATTERNS:
+        if pat.search(remaining):
+            modes.add(mode_name)
+            remaining = pat.sub(" ", remaining)
+
+    pest_tokens: set[str] = set()
+    for raw_tok in re.findall(r"[a-zA-Z0-9][a-zA-Z0-9'-]*", remaining):
+        low = raw_tok.lower()
+        if low in _TRAP_PURPOSE_STOPWORDS:
+            continue
+        norm = _normalize_trap_purpose_token(low)
+        if norm and norm not in _TRAP_PURPOSE_STOPWORDS:
+            pest_tokens.add(norm)
+
+    if not modes and not pest_tokens:
+        return _TrapPurpose(has_purpose=True, modes=frozenset(), pest_tokens=frozenset(), ambiguous=True)
+    return _TrapPurpose(
+        has_purpose=True,
+        modes=frozenset(modes),
+        pest_tokens=frozenset(pest_tokens),
+        ambiguous=False,
+    )
+
+
+_TRAP_ABBREV_RE = re.compile(
+    r"(?:^|[\s(])(?:e\.g|i\.e|etc|approx|vs|sp|spp|var|cv|no|nos|fig|wt|vol|temp|min|max|avg|dr|mr|mrs|ms|prof|st)$",
+    re.IGNORECASE,
+)
+
+
+def _is_sentence_boundary_dot(text: str, dot_idx: int) -> bool:
+    """Return True if text[dot_idx] == '.' terminates a sentence (not a decimal or abbreviation)."""
+    if dot_idx < 0 or dot_idx >= len(text) or text[dot_idx] != ".":
+        return False
+    prev_ch = text[dot_idx - 1] if dot_idx > 0 else ""
+    next_ch = text[dot_idx + 1] if dot_idx + 1 < len(text) else ""
+    if prev_ch.isdigit() and next_ch.isdigit():
+        return False
+    if dot_idx + 1 < len(text) and next_ch.isdigit() and not prev_ch.isspace():
+        return False
+    if next_ch.isalpha() and next_ch.islower():
+        return False
+    if next_ch == ".":
+        return False
+    if _TRAP_ABBREV_RE.search(text[:dot_idx]) and next_ch:
+        return False
+    return (not next_ch) or next_ch.isspace() or next_ch.isupper() or next_ch in "\"'(["
+
+
+def _trap_clause_bounds(text: str, trap_span: tuple[int, int]) -> tuple[int, int]:
+    """Return (start, end) bounds for the single sentence and trap clause containing trap_span."""
+    t_start, t_end = trap_span
+
+    prev_bound = 0
+    for i in range(t_start - 1, -1, -1):
+        ch = text[i]
+        if ch in ";\n":
+            prev_bound = i + 1
+            break
+        if ch == "." and _is_sentence_boundary_dot(text, i):
+            prev_bound = i + 1
+            break
+        if ch in "!?" and (i + 1 >= len(text) or text[i + 1].isspace()):
+            prev_bound = i + 1
+            break
+    for m in _TRAP_QTY_EN_RE.finditer(text[:t_start]):
+        if m.end() > prev_bound:
+            prev_bound = m.end()
+
+    next_bound = len(text)
+    for i in range(t_end, len(text)):
+        ch = text[i]
+        if ch in ";\n":
+            next_bound = i
+            break
+        if ch == "." and _is_sentence_boundary_dot(text, i):
+            next_bound = i
+            break
+        if ch in "!?" and (i + 1 >= len(text) or text[i + 1].isspace()):
+            next_bound = i
+            break
+    next_trap = _TRAP_QTY_EN_RE.search(text[t_end:next_bound])
+    if next_trap:
+        next_bound = t_end + next_trap.start()
+
+    return prev_bound, next_bound
+
+
+def _extract_trap_purpose(
+    text: str,
+    trap_span: tuple[int, int] | None = None,
+) -> _TrapPurpose:
+    """Extract explicit trap purpose (mode + pest/target tokens) scoped to a single sentence and trap clause."""
+    if not text or not text.strip():
+        return _TrapPurpose(has_purpose=False, modes=frozenset(), pest_tokens=frozenset())
+
+    if trap_span is None:
+        m = _TRAP_QTY_EN_RE.search(text)
+        trap_span = m.span() if m else (0, 0)
+
+    t_start, t_end = trap_span
+    prev_bound, next_bound = _trap_clause_bounds(text, trap_span)
+
+    before_trap = text[prev_bound:t_start]
+    after_trap = text[t_end:next_bound]
+
+    extracted: list[_TrapPurpose] = []
+
+    for m in _TRAP_TRAILING_PURPOSE_RE.finditer(after_trap):
+        parsed = _parse_trap_purpose_phrase(m.group("purpose"))
+        if parsed is None:
+            continue
+        if parsed.ambiguous:
+            return parsed
+        extracted.append(parsed)
+        # Merge an immediately following non-tag parenthetical (e.g. "for stem borer (monitoring)").
+        tail = after_trap[m.end():]
+        paren_m = re.match(r"^\s*\(\s*([^)\[\]\n]+?)\s*\)", tail)
+        if paren_m:
+            p_inner = paren_m.group(1).strip()
+            if p_inner and not _TRAP_PURE_DURATION_RE.match(p_inner) and not _TRAP_NON_PURPOSE_TAG_RE.match(p_inner):
+                p_parsed = _parse_trap_purpose_phrase(p_inner)
+                if p_parsed is not None:
+                    if p_parsed.ambiguous:
+                        return p_parsed
+                    extracted.append(p_parsed)
+
+    if not extracted:
+        dp_m = _TRAP_AFTER_DASH_OR_PAREN_RE.match(after_trap)
+        if dp_m:
+            candidate = (dp_m.group("paren") or dp_m.group("dash") or "").strip()
+            if (
+                candidate
+                and not _TRAP_PURE_DURATION_RE.match(candidate)
+                and not _TRAP_NON_PURPOSE_TAG_RE.match(candidate)
+                and not re.match(r"^\[\d+\]", candidate)
+            ):
+                parsed = _parse_trap_purpose_phrase(candidate)
+                if parsed is not None:
+                    if parsed.ambiguous:
+                        return parsed
+                    extracted.append(parsed)
+
+    for m in _TRAP_LEADING_PURPOSE_RE.finditer(before_trap):
+        parsed = _parse_trap_purpose_phrase(m.group("purpose"))
+        if parsed is None:
+            continue
+        if parsed.ambiguous:
+            return parsed
+        extracted.append(parsed)
+
+    if not extracted:
+        return _TrapPurpose(has_purpose=False, modes=frozenset(), pest_tokens=frozenset())
+
+    merged_modes: set[str] = set()
+    merged_tokens: set[str] = set()
+    for item in extracted:
+        merged_modes.update(item.modes)
+        merged_tokens.update(item.pest_tokens)
+    return _TrapPurpose(
+        has_purpose=True,
+        modes=frozenset(merged_modes),
+        pest_tokens=frozenset(merged_tokens),
+        ambiguous=False,
+    )
+
+
+def _trap_clause_window(text: str, trap_span: tuple[int, int]) -> str:
+    """Return the sentence/clause window surrounding trap_span bounded by sentence punctuation and sibling traps."""
+    prev_bound, next_bound = _trap_clause_bounds(text, trap_span)
+    return text[prev_bound:next_bound]
+
+
+def _trap_line_verified_in_sources(
+    line: str,
+    *,
+    crop: str | None,
+    question: str,
+    accepted_sources: list[AgriSourceAssessment],
+    trap_qtys: list[tuple[str, str]],
+) -> bool:
+    """Require exact target-crop, trap-type, quantity, area-unit, and explicit pest/purpose support."""
+    if not accepted_sources or not trap_qtys:
+        return False
+    # Ambiguous / unspecified trap type MUST fail closed!
+    claim_trap_types = _extract_trap_types(line)
+    if not claim_trap_types:
+        return False
+    cited_indices = sorted({int(n) for n in _CITATION_RE.findall(line) if 1 <= int(n) <= len(accepted_sources)})
+    if not cited_indices:
+        return False
+    canon_crop = _resolve_target_crop_for_dosage(crop=crop, question=question, line=line)
+    if not canon_crop:
+        return False
+
+    claim_trap_matches = list(_TRAP_QTY_EN_RE.finditer(line))
+    if not claim_trap_matches:
+        return False
+    claim_purpose = _extract_trap_purpose(line, claim_trap_matches[0].span())
+    if claim_purpose.ambiguous:
+        return False
+    claim_pests = _extract_pest_diseases(line)
+
+    for idx in cited_indices:
+        src = accepted_sources[idx - 1]
+        passages = extract_crop_scoped_passages(src.source.snippet or "", canon_crop)
+        target_passages = [p.text for p in passages if p.ownership == "target"]
+        matched = False
+        for p_text in target_passages:
+            p_matches = list(_TRAP_QTY_EN_RE.finditer(p_text))
+            if not p_matches:
+                continue
+            for p_match in p_matches:
+                p_window = _trap_clause_window(p_text, p_match.span())
+                p_trap_types = _extract_trap_types(p_window)
+                if not p_trap_types or p_trap_types != claim_trap_types:
+                    continue
+                p_qtys = [q for q in _extract_unit_values(p_window) if q[1] in {"traps/acre", "traps/ha"}]
+                if not p_qtys:
+                    continue
+                # Require EXACT numeric quantity AND exact area unit ('traps/acre' != 'traps/ha').
+                if not all(
+                    any(
+                        pq[1] == tq[1]
+                        and float(pq[0].split("-")[0]) == float(tq[0].split("-")[0])
+                        and pq[0] == tq[0]
+                        for pq in p_qtys
+                    )
+                    for tq in trap_qtys
+                ):
+                    continue
+                p_purpose = _extract_trap_purpose(p_text, p_match.span())
+                if p_purpose.ambiguous:
+                    continue
+                # Exact explicit purpose matching (works for both known and unknown pests/purposes):
+                # - If source states a purpose/pest, claim MUST preserve it exactly.
+                # - If source states no purpose/pest, claim must NOT invent one.
+                if (
+                    p_purpose.has_purpose != claim_purpose.has_purpose
+                    or p_purpose.modes != claim_purpose.modes
+                    or p_purpose.pest_tokens != claim_purpose.pest_tokens
+                ):
+                    continue
+                # Supplemental fixed-dictionary check for pests mentioned outside the 'for/to' clause.
+                # Keep explicit same-sentence purposes isolated from unrelated later sentences.
+                scope_for_pests = p_window if (len(p_matches) > 1 or p_purpose.has_purpose) else p_text
+                p_pests = _extract_pest_diseases(scope_for_pests)
+                if p_pests != claim_pests:
+                    continue
+                matched = True
+                break
+            if matched:
+                break
+        if not matched:
+            return False
+    return True
+
+
+def sanitize_chemical_dosages_with_meta(
     text: str,
     *,
     language: str,
     accepted_sources: list[AgriSourceAssessment],
     crop: str | None,
     question: str = "",
-) -> tuple[str, int]:
-    """Deterministically block unsupported, swapped, ambiguous, brand-only, spelled-out, or Telugu dosages.
+) -> tuple[str, int, list[tuple[str, str]], dict[str, str]]:
+    """Deterministically block unsupported dosages/trap rates and return blocked quantities for parity checks.
 
-    NOTE: Lexical dosage detection is a defense-in-depth safety layer — NOT comprehensive
-    agronomic/chemical safety validation.
+    Returns (sanitized_text, blocked_count, blocked_quantities, blocked_kind_by_qty).
     """
     if not text or not text.strip():
-        return text, 0
+        return text, 0, [], {}
 
     blocked_count = 0
+    blocked_qtys: list[tuple[str, str]] = []
+    blocked_kinds: dict[str, str] = {}
     is_te_section = language == "te"
     question_is_pesticide = _is_pesticide_context_question(question)
-    # Bounded recommendation context within a single paragraph/bullet group (resets on blank line or heading).
     para_has_chem = False
     para_actives: set[str] = set()
     sentences_since_chem = 99
     _MAX_CONTEXT_SENTENCES = 3
+
+    def _record_blocked(seg_text: str, kind: str) -> None:
+        for q in _extract_bilingual_quantities(seg_text):
+            q_key = f"{q[0]} {q[1]}"
+            if q not in blocked_qtys:
+                blocked_qtys.append(q)
+            blocked_kinds[q_key] = kind
 
     out_lines: list[str] = []
     for raw_line in text.splitlines():
@@ -727,7 +1126,6 @@ def sanitize_chemical_dosages(
             out_lines.append(raw_line)
             continue
 
-        # Reset bounded chemical context on Markdown/colon section headings.
         if re.match(r"^(?:#{1,6}\s+|[A-Za-z\s()/-]{2,40}:\s*$)", raw_line.strip()):
             para_has_chem = False
             para_actives = set()
@@ -755,6 +1153,7 @@ def sanitize_chemical_dosages(
                 if seg_is_pesticide
                 else (DOSAGE_BLOCK_NOTICE_TE if seg_is_te else DOSAGE_BLOCK_NOTICE_EN)
             )
+            kind = "pesticide" if seg_is_pesticide else "chemical"
 
             if seg_has_chem:
                 para_has_chem = True
@@ -764,6 +1163,23 @@ def sanitize_chemical_dosages(
                 sentences_since_chem += 1
 
             effective_has_chem = seg_has_chem or (para_has_chem and sentences_since_chem <= _MAX_CONTEXT_SENTENCES)
+
+            # Check numerical sticky/pheromone/light trap quantities per area (P1.4.3)
+            has_trap_en = bool(_TRAP_QTY_EN_RE.search(seg))
+            has_trap_te = seg_has_te_script and bool(_TRAP_QTY_TE_RE.search(seg))
+            if has_trap_en or has_trap_te:
+                trap_qtys = [q for q in _extract_bilingual_quantities(seg) if q[1] in {"traps/acre", "traps/ha"}]
+                if seg_is_te or not _trap_line_verified_in_sources(
+                    seg,
+                    crop=crop,
+                    question=question,
+                    accepted_sources=accepted_sources,
+                    trap_qtys=trap_qtys,
+                ):
+                    blocked_count += 1
+                    _record_blocked(seg, "trap")
+                    kept_segments.append(TRAP_BLOCK_NOTICE_TE if seg_is_te else TRAP_BLOCK_NOTICE_EN)
+                    continue
 
             en_dosages = extract_dosage_quantities(seg)
             has_simple_en_dosage = _has_simple_dosage_match(seg)
@@ -778,21 +1194,13 @@ def sanitize_chemical_dosages(
                 or has_qual_te_dosage
             )
 
-            # Context-aware pesticide dosage guard (P1.4.2):
-            # When the QUESTION clearly concerns pesticides/insecticides/fungicides/herbicides,
-            # ANY numerical or qualitative dosage rate in the answer MUST be blocked even if the
-            # answer omits the chemical name or application verb (e.g., "Use 2 ml/L." or "2 ml/L.").
             has_question_ctx_pesticide_dosage = bool(question_is_pesticide and has_any_dosage)
-
-            # Unknown/unrecognized product paired with an application verb and a dosage unit
-            # (e.g. "Spray 2 ml/l SuperKiller999...") MUST fail closed even if product name is unknown!
             has_unknown_product_dosage = bool(
                 not effective_has_chem
                 and en_dosages
                 and _DOSAGE_ACTION_VERB_RE.search(seg)
             )
 
-            # Purely educational sentence with NO application dosage -> preserve untouched!
             if (
                 not has_question_ctx_pesticide_dosage
                 and not has_unknown_product_dosage
@@ -803,12 +1211,12 @@ def sanitize_chemical_dosages(
 
             if has_question_ctx_pesticide_dosage or has_unknown_product_dosage:
                 blocked_count += 1
+                _record_blocked(seg, "pesticide")
                 kept_segments.append(
                     PESTICIDE_LABEL_BLOCK_NOTICE_TE if seg_is_te else PESTICIDE_LABEL_BLOCK_NOTICE_EN
                 )
                 continue
 
-            # Fail closed on Telugu-script/qualitative/spelled-out/brand/simple-unit dosages
             if (
                 seg_is_te
                 or has_brand
@@ -818,6 +1226,7 @@ def sanitize_chemical_dosages(
                 or not en_dosages
             ):
                 blocked_count += 1
+                _record_blocked(seg, kind)
                 kept_segments.append(notice)
                 continue
 
@@ -832,11 +1241,92 @@ def sanitize_chemical_dosages(
                 kept_segments.append(seg)
             else:
                 blocked_count += 1
+                _record_blocked(seg, kind)
                 kept_segments.append(notice)
 
         out_lines.append(" ".join(kept_segments))
 
-    return "\n".join(out_lines), blocked_count
+    return "\n".join(out_lines), blocked_count, blocked_qtys, blocked_kinds
+
+
+def sanitize_chemical_dosages(
+    text: str,
+    *,
+    language: str,
+    accepted_sources: list[AgriSourceAssessment],
+    crop: str | None,
+    question: str = "",
+) -> tuple[str, int]:
+    """Backwards-compatible wrapper returning (sanitized_text, blocked_count)."""
+    sanitized, count, _, _ = sanitize_chemical_dosages_with_meta(
+        text,
+        language=language,
+        accepted_sources=accepted_sources,
+        crop=crop,
+        question=question,
+    )
+    return sanitized, count
+
+
+def _notice_for_kind(kind: str, is_te: bool) -> str:
+    if kind == "pesticide":
+        return PESTICIDE_LABEL_BLOCK_NOTICE_TE if is_te else PESTICIDE_LABEL_BLOCK_NOTICE_EN
+    if kind == "trap":
+        return TRAP_BLOCK_NOTICE_TE if is_te else TRAP_BLOCK_NOTICE_EN
+    return DOSAGE_BLOCK_NOTICE_TE if is_te else DOSAGE_BLOCK_NOTICE_EN
+
+
+def enforce_bilingual_safety_parity(
+    sections: dict[str, str],
+    *,
+    blocked_qtys: list[tuple[str, str]],
+    blocked_kinds: dict[str, str],
+) -> tuple[dict[str, str], int, list[str]]:
+    """If an unsupported dosage/trap quantity is blocked in one language, block its equivalent in all others."""
+    if not blocked_qtys:
+        return sections, 0, []
+
+    updated = dict(sections)
+    parity_blocks = 0
+    parity_warnings: list[str] = []
+
+    for sec_key in ("english", "telugu", "additional"):
+        content = updated.get(sec_key)
+        if not content:
+            continue
+        is_te_sec = sec_key == "telugu"
+        new_lines: list[str] = []
+        for raw_line in content.splitlines():
+            if not raw_line.strip():
+                new_lines.append(raw_line)
+                continue
+            segments = re.split(r"(?<=[.!?])\s+", raw_line)
+            kept: list[str] = []
+            for seg in segments:
+                # Skip segments that are already safety block notices.
+                if seg.strip().startswith(("[Dosage blocked", "[Pesticide dosage blocked", "[Trap quantity blocked", "[భద్రత కోసం", "[పురుగుమందు మోతాదు", "[ట్రాప్ సంఖ్య")):
+                    kept.append(seg)
+                    continue
+                seg_qtys = _extract_bilingual_quantities(seg)
+                matched_kind: str | None = None
+                for bq in blocked_qtys:
+                    if seg_qtys and quantity_matches_with_unit(bq, seg_qtys):
+                        matched_kind = blocked_kinds.get(f"{bq[0]} {bq[1]}", "chemical")
+                        break
+                if matched_kind is not None:
+                    parity_blocks += 1
+                    seg_is_te = is_te_sec or bool(_TELUGU_SCRIPT_RE.search(seg))
+                    kept.append(_notice_for_kind(matched_kind, seg_is_te))
+                else:
+                    kept.append(seg)
+            new_lines.append(" ".join(kept))
+        updated[sec_key] = "\n".join(new_lines)
+
+    if parity_blocks > 0:
+        parity_warnings.append(
+            f"Bilingual safety parity removed {parity_blocks} matching unverified recommendation(s) across sections so blocked rates are never retained in another language."
+        )
+    return updated, parity_blocks, parity_warnings
 
 
 @dataclass(frozen=True)
@@ -902,6 +1392,242 @@ def _summarize_rainfall_forecast(forecast_obj) -> str | None:
     return None
 
 
+SOURCE_PESTICIDE_REDACTION_EN = "[pesticide dosage redacted for safety]"
+SOURCE_PESTICIDE_REDACTION_TE = "[పురుగుమందు మోతాదు భద్రత కోసం తొలగించబడింది]"
+
+_SOURCE_PESTICIDE_CONTEXT_RE = re.compile(
+    r"\b(?:spray|pesticide|insecticide|fungicide|herbicide|weedicide|miticide|acaricide|"
+    r"imidacloprid|monocrotophos|chlorpyriphos|chlorpyrifos|acetamiprid|thiamethoxam|"
+    r"buprofezin|ethiprole|etofenprox|fenobucarb|dimethoate|nuvacron|carbofuran|"
+    r"phorate|carbendazim|propiconazole|tricyclazole|validamycin|chlorothalonil|"
+    r"chlorantraniliprole|cartap|profenophos|profenofos|acephate|diafenthiuron|"
+    r"thiodicarb|butachlor|anilophos|anilofos|thiobencarb|pretilachlor|cyalofop|"
+    r"ethoxysulfuron|ethoxy\s+sulfuron|pymetrozine|pymetrogen|pendimethalin|atrazine|nske|"
+    r"neem\s+oil|seed\s+treatment|root\s+dip|foliar\s+spray|a\.?i\.?|ec|sc|sl|wp|wdg|wg|sp|ws|fs|g)\b|"
+    r"(?:పురుగుమందు|క్రిమిసంహారక|శిలీంద్రనాశని|కలుపుమందు|స్ప్రే|పిచికారీ|ఇమిడాక్లోప్రిడ్|మోనోక్రోటోఫాస్|క్లోరిపైరిఫాస్|కార్బెండజిమ్)",
+    re.IGNORECASE,
+)
+
+# English explicit pesticide/chemical application dosage expressions (ml/L, ml/litre, g/L, g/kg, a.i./ha, etc.)
+_SOURCE_DOSAGE_EN_RE = re.compile(
+    r"(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
+    r"(?:"
+    r"(?:ml|m\.?l\.?|g|gm|gms|grams?|mg|l|litres?|liters?|kg|kgs?)\s*(?:a\.?\s*i\.?\s*)?"
+    r"(?:\s*/\s*|per\s+)(?:l|litres?|liters?|acre|ha|hectare|kg|seed|plant|tree)\b"
+    r"|(?:ml|m\.?l\.?|gm|gms|g|mg)\b(?:\s+of\s+(?:water|formulation))?"
+    r"(?=(?:\s*(?:,|;|\.|or\b|and\b|\)|$|@))|(?:\s+(?:[A-Z]|in\b|on\b|for\b|to\b|per\b|at\b|with\b|by\b|from\b|spray\b|apply\b|use\b|before\b|after\b)))"
+    r"|%\s*(?:a\.?\s*i\.?)?"
+    r")",
+    re.IGNORECASE,
+)
+
+# Always-redact strict concentration/rate units (even without nearby pesticide keyword).
+_SOURCE_ALWAYS_DOSAGE_EN_RE = re.compile(
+    r"(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
+    r"(?:ml|m\.?l\.?|gm|gms|g|mg|l|litres?|liters?|kg)\s*"
+    r"(?:a\.?\s*i\.?\s*)?(?:\s*/\s*|per\s+)(?:l|litres?|liters?|kg\s*(?:of\s*)?seed|plant|tree)\b"
+    r"|(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
+    r"(?:kg|g|gm)\s*a\.?\s*i\.?\s*(?:\s*/\s*|per\s+)(?:ha|hectare|acre)\b"
+    r"|(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
+    r"(?:ml|m\.?l\.?|gm|gms)\s*(?:\s*/\s*|per\s+)(?:acre|ha|hectare)\b",
+    re.IGNORECASE,
+)
+
+# Telugu & mixed-language pesticide dosage expressions (supports Telugu digits ౦-౯).
+_SOURCE_DOSAGE_TE_RE = re.compile(
+    r"(?:(?:లీటరుకు|లీటర్‌కు|లీటర్కు|ఎకరానికి|హెక్టారుకు|కిలో\s*(?:విత్తనానికి|కు))\s*"
+    r"[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?\s*"
+    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?|లీ\.?|ml|m\.?l\.?|gm|g|kg|l)"
+    r"|[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?\s*"
+    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?)\s*"
+    r"(?:/|per\s*)\s*(?:లీ\.?|లీటరు|లిటర్|l|litre|liter|కిలో|kg|ఎకరానికి|ఎకరా|acre|హెక్టారుకు|హెక్టారు|ha))",
+    re.IGNORECASE,
+)
+
+
+def _redact_source_segment(seg: str) -> str:
+    """Redact numerical pesticide dosage expressions inside a single snippet sentence/clause."""
+    if not seg:
+        return seg
+    redaction_te = SOURCE_PESTICIDE_REDACTION_TE
+    redaction_en = SOURCE_PESTICIDE_REDACTION_EN
+
+    # 1. Always redact Telugu / mixed-language dosage expressions.
+    out = _SOURCE_DOSAGE_TE_RE.sub(
+        lambda m: redaction_te if _TELUGU_SCRIPT_RE.search(m.group(0)) else redaction_en,
+        seg,
+    )
+
+    # 2. Always redact unambiguous pesticide rate units (ml/L, g/L, g/kg seed, kg a.i./ha, ml/acre, gm/acre).
+    out = _SOURCE_ALWAYS_DOSAGE_EN_RE.sub(redaction_en, out)
+
+    # 3. Inside pesticide/spray/formulation context clauses, also redact shorthand rates
+    #    like "(0.04%)", "@ 0.04%", "imidacloprid 0.25 ml", "acetamiprid 0.2 g", "@ 12.5 kg/ha", "0.5 l/ha".
+    if _SOURCE_PESTICIDE_CONTEXT_RE.search(seg):
+        has_chemical_pct_ctx = bool(
+            re.search(
+                r"\b(?:spray|pesticide|insecticide|fungicide|herbicide|weedicide|miticide|acaricide|"
+                r"imidacloprid|monocrotophos|chlorpyriphos|chlorpyrifos|acetamiprid|thiamethoxam|"
+                r"buprofezin|ethiprole|etofenprox|fenobucarb|dimethoate|nuvacron|carbofuran|"
+                r"phorate|carbendazim|propiconazole|tricyclazole|validamycin|chlorothalonil|"
+                r"chlorantraniliprole|cartap|profenophos|profenofos|acephate|diafenthiuron|"
+                r"thiodicarb|butachlor|anilophos|anilofos|thiobencarb|pretilachlor|cyalofop|"
+                r"ethoxysulfuron|ethoxy\s+sulfuron|pymetrozine|pymetrogen|pendimethalin|atrazine|nske|"
+                r"neem\s+oil|seed\s+treatment|root\s+dip|foliar\s+spray|a\.?i\.?|\d+(?:\.\d+)?\s*(?:ec|sc|sl|wp|wdg|wg|sp|ws|fs))\b|"
+                r"(?:పురుగుమందు|క్రిమిసంహారక|శిలీంద్రనాశని|కలుపుమందు|స్ప్రే|పిచికారీ)",
+                seg,
+                re.IGNORECASE,
+            )
+        )
+        if has_chemical_pct_ctx:
+            out = _SOURCE_DOSAGE_EN_RE.sub(redaction_en, out)
+            # Also redact shorthand "@ 25 kg/ha" or "12.5 kg/ha" / "0.5 l/ha" in chemical contexts.
+            out = re.sub(
+                r"(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
+                r"(?:kg|g|gm|l|litres?|liters?)\s*(?:/|per\s*)(?:ha|hectare|acre|kg)\b",
+                redaction_en,
+                out,
+                flags=re.IGNORECASE,
+            )
+            # Collapse "(@ [pesticide dosage redacted for safety])" or "( [pesticide dosage redacted for safety] )"
+            out = re.sub(
+                r"\(\s*" + re.escape(redaction_en) + r"\s*\)",
+                redaction_en,
+                out,
+            )
+            out = re.sub(
+                r"@\s*" + re.escape(redaction_en),
+                redaction_en,
+                out,
+            )
+
+    # Collapse consecutive identical redaction tokens separated only by whitespace/punctuation like "or", ",", "/".
+    for tok in (redaction_en, redaction_te):
+        esc = re.escape(tok)
+        out = re.sub(rf"{esc}(?:\s*(?:,|/|or|and)?\s*{esc})+", tok, out, flags=re.IGNORECASE)
+    return out
+
+
+def sanitize_source_text_for_display(text: str | None) -> str:
+    """Redact prohibited numerical pesticide dosages from displayed source snippets/excerpts.
+
+    Preserves safe non-dosage agricultural text, URLs, titles, domains, and citations.
+    Never invents replacement dosages.
+    """
+    if not text or not text.strip():
+        return text or ""
+    # First redact unambiguous dosage tokens (including "a.i. /ha" which contains ". ")
+    # across the whole text before sentence splitting so abbreviations cannot split a rate.
+    pre_redacted = _SOURCE_DOSAGE_TE_RE.sub(
+        lambda m: SOURCE_PESTICIDE_REDACTION_TE if _TELUGU_SCRIPT_RE.search(m.group(0)) else SOURCE_PESTICIDE_REDACTION_EN,
+        text,
+    )
+    pre_redacted = _SOURCE_ALWAYS_DOSAGE_EN_RE.sub(SOURCE_PESTICIDE_REDACTION_EN, pre_redacted)
+    # Process per sentence/line segment so safe sentences stay intact and pesticide context does not over-redact.
+    parts = re.split(r"(\n+|(?<!\d)\.(?!\d)\s+)", pre_redacted)
+    sanitized_parts: list[str] = []
+    for part in parts:
+        if not part or re.fullmatch(r"\n+|(?<!\d)\.(?!\d)\s+", part):
+            sanitized_parts.append(part)
+        else:
+            sanitized_parts.append(_redact_source_segment(part))
+    return "".join(sanitized_parts)
+
+
+def _sanitize_assessments_for_display(
+    assessments: list[AgriSourceAssessment],
+) -> list[AgriSourceAssessment]:
+    """Return display-safe copies of AgriSourceAssessment with redacted source snippets."""
+    safe_list: list[AgriSourceAssessment] = []
+    for item in assessments:
+        redacted_snippet = sanitize_source_text_for_display(item.source.snippet)
+        safe_source = replace(item.source, snippet=redacted_snippet)
+        safe_list.append(replace(item, source=safe_source))
+    return safe_list
+
+
+def _sanitize_claim_verifications_for_display(
+    verifications: list[ClaimVerification],
+) -> list[ClaimVerification]:
+    """Return display-safe copies of ClaimVerification with redacted claim/passage text."""
+    safe_list: list[ClaimVerification] = []
+    for cv in verifications:
+        safe_claim = sanitize_source_text_for_display(cv.claim)
+        safe_passage = (
+            sanitize_source_text_for_display(cv.supporting_passage)
+            if cv.supporting_passage
+            else cv.supporting_passage
+        )
+        safe_list.append(replace(cv, claim=safe_claim, supporting_passage=safe_passage))
+    return safe_list
+
+
+_INLINE_TELUGU_HEADING_RE = re.compile(
+    r"(?:^|\n)\s*(?:---+\s*\n+)?\s*(?:#{1,4}\s*|\*{1,2})?\s*"
+    r"(?:SECTION\s*\d+\s*[:·.\-]\s*)?(?:SIMPLE\s+)?(?:TELUGU|తెలుగు)\s*(?:\*{1,2})?\s*:?\s*(?:\*{1,2})?\s*(?:\n|$)",
+    re.IGNORECASE,
+)
+
+
+def _strip_telugu_from_text(text: str) -> str:
+    """Remove inline Telugu translation blocks and Telugu-script paragraphs from English-only text."""
+    if not text:
+        return ""
+    cleaned = text
+    # Cut off inline Telugu heading blocks (e.g., "**Telugu:**\n...") up to the next section divider/end.
+    m = _INLINE_TELUGU_HEADING_RE.search(cleaned)
+    if m:
+        cleaned = cleaned[: m.start()].rstrip()
+    # Drop any remaining Telugu-script-dominant lines/bullets.
+    kept_lines: list[str] = []
+    for line in cleaned.splitlines():
+        te_chars = len(_TELUGU_SCRIPT_RE.findall(line))
+        en_chars = len(re.findall(r"[A-Za-z]", line))
+        if te_chars > 0 and te_chars >= max(2, en_chars // 2):
+            continue
+        # Also remove parenthetical Telugu translations inline like "(వెలుగు)"
+        if te_chars > 0:
+            line = re.sub(r"\([^)]*[\u0C00-\u0C7F][^)]*\)", "", line)
+            line = re.sub(r"[\u0C00-\u0C7F]+", "", line)
+            line = re.sub(r"\s{2,}", " ", line).strip()
+            if not line:
+                continue
+        kept_lines.append(line)
+    # Trim trailing horizontal rules left behind after stripping a trailing Telugu block
+    while kept_lines and (not kept_lines[-1].strip() or re.match(r"^---+$", kept_lines[-1].strip())):
+        kept_lines.pop()
+    return "\n".join(kept_lines).strip()
+
+
+def enforce_language_isolation(
+    sections: dict[str, str],
+    language_preference: str,
+) -> dict[str, str]:
+    """Deterministically enforce requested language mode so Telugu cannot leak into English-only mode."""
+    isolated = dict(sections)
+    if language_preference == "en":
+        isolated.pop("telugu", None)
+        for key in ("english", "additional"):
+            val = isolated.get(key)
+            if not val:
+                continue
+            # Convert Telugu safety block notices to English before stripping Telugu script so
+            # safety block explanations are never lost in English-only mode.
+            val = val.replace(PESTICIDE_LABEL_BLOCK_NOTICE_TE, PESTICIDE_LABEL_BLOCK_NOTICE_EN)
+            val = val.replace(DOSAGE_BLOCK_NOTICE_TE, DOSAGE_BLOCK_NOTICE_EN)
+            val = val.replace(TRAP_BLOCK_NOTICE_TE, TRAP_BLOCK_NOTICE_EN)
+            cleaned = _strip_telugu_from_text(val)
+            if cleaned:
+                isolated[key] = cleaned
+            else:
+                isolated.pop(key, None)
+        return {k: v for k, v in isolated.items() if v and v.strip()}
+    if language_preference == "te":
+        isolated.pop("english", None)
+        return {k: v for k, v in isolated.items() if v and v.strip()}
+    return isolated
+
+
 def _build_agriculture_prompt(
     *,
     question: str,
@@ -916,6 +1642,7 @@ def _build_agriculture_prompt(
     accepted_sources: list[AgriSourceAssessment],
     high_risk: bool,
     irrigation_mode: bool,
+    language_preference: str = "both",
 ) -> str:
     farm_lines: list[str] = []
     if crop:
@@ -982,6 +1709,19 @@ def _build_agriculture_prompt(
         else ""
     )
 
+    if language_preference == "en":
+        lang_rule = (
+            "- Respond STRICTLY in Simple English ONLY. Do NOT include any Telugu text, Telugu heading, or Telugu translation block.\n"
+        )
+    elif language_preference == "te":
+        lang_rule = (
+            "- Respond STRICTLY in Simple Telugu ONLY (preserving technical terms, code, and URLs verbatim). Do NOT include an English section.\n"
+        )
+    else:
+        lang_rule = (
+            "- Generate BOTH English and Telugu from the exact same evidence: preserve ALL numbers, units, warnings, and uncertainty identically. Do NOT add extra recommendations in Telugu.\n"
+        )
+
     return (
         f"Farmer question: {_escape_untrusted_text(question)}\n\n"
         f"Farm profile (user-supplied):\n{farm_block}\n\n"
@@ -996,7 +1736,7 @@ def _build_agriculture_prompt(
         "- Do NOT invent numeric quantities, intervals, fertilizer rates, or pesticide dosages absent from the excerpts.\n"
         "- If sources disagree or evidence is insufficient, state that explicitly.\n"
         "- Never present a symptom description as a confirmed disease diagnosis.\n"
-        "- Generate BOTH English and Telugu from the exact same evidence: preserve ALL numbers, units, warnings, and uncertainty identically. Do NOT add extra recommendations in Telugu.\n"
+        f"{lang_rule}"
         "- Direct farmers to local KVK or agricultural officers for high-risk decisions."
         f"{risk_instruction}{irrigation_instruction}"
     )
@@ -1209,6 +1949,9 @@ async def ask_agriculture(
     )
 
     # 3. Grounded AI synthesis (fails honestly if LLM key is missing)
+    display_assessments = _sanitize_assessments_for_display(accepted_assessments)
+    display_sources = [a.source for a in display_assessments]
+
     if llm_provider is None or not llm_provider.is_configured():
         unavailable.append("ai_orchestrator (AI provider API key not configured)")
         return AgricultureAnswer(
@@ -1218,10 +1961,10 @@ async def ask_agriculture(
             disclaimer=AGRICULTURE_DISCLAIMER,
             ai_available=False,
             sections={},
-            sources=sources,
+            sources=display_sources,
             weather_context=weather_context,
             unavailable_integrations=unavailable,
-            accepted_assessments=accepted_assessments,
+            accepted_assessments=display_assessments,
             rejected_assessments=rejected_assessments,
             weather_stale=weather_stale,
             weather_freshness_status=weather_freshness_status,
@@ -1253,6 +1996,7 @@ async def ask_agriculture(
         accepted_sources=accepted_assessments,
         high_risk=high_risk,
         irrigation_mode=irrigation_mode,
+        language_preference=language_preference,
     )
 
     try:
@@ -1270,10 +2014,10 @@ async def ask_agriculture(
             disclaimer=AGRICULTURE_DISCLAIMER,
             ai_available=False,
             sections={},
-            sources=sources,
+            sources=display_sources,
             weather_context=weather_context,
             unavailable_integrations=unavailable,
-            accepted_assessments=accepted_assessments,
+            accepted_assessments=display_assessments,
             rejected_assessments=rejected_assessments,
             weather_stale=weather_stale,
             weather_freshness_status=weather_freshness_status,
@@ -1295,10 +2039,12 @@ async def ask_agriculture(
     sanitized = strip_unverified_urls(result.text, allowed_urls)
     sections = parse_structured_sections(sanitized, language_preference)
 
-    # Deterministic post-generation chemical & fertilizer dosage safety blocker
+    # Deterministic post-generation chemical, fertilizer, pesticide & trap dosage safety blocker
     total_blocked_dosages = 0
+    all_blocked_qtys: list[tuple[str, str]] = []
+    all_blocked_kinds: dict[str, str] = {}
     if "english" in sections and sections["english"]:
-        sections["english"], blocked_en = sanitize_chemical_dosages(
+        sections["english"], blocked_en, q_en, k_en = sanitize_chemical_dosages_with_meta(
             sections["english"],
             language="en",
             accepted_sources=accepted_assessments,
@@ -1306,8 +2052,10 @@ async def ask_agriculture(
             question=question,
         )
         total_blocked_dosages += blocked_en
+        all_blocked_qtys.extend(q_en)
+        all_blocked_kinds.update(k_en)
     if "telugu" in sections and sections["telugu"]:
-        sections["telugu"], blocked_te = sanitize_chemical_dosages(
+        sections["telugu"], blocked_te, q_te, k_te = sanitize_chemical_dosages_with_meta(
             sections["telugu"],
             language="te",
             accepted_sources=accepted_assessments,
@@ -1315,8 +2063,10 @@ async def ask_agriculture(
             question=question,
         )
         total_blocked_dosages += blocked_te
+        all_blocked_qtys.extend(q_te)
+        all_blocked_kinds.update(k_te)
     if "additional" in sections and sections["additional"]:
-        sections["additional"], blocked_add = sanitize_chemical_dosages(
+        sections["additional"], blocked_add, q_add, k_add = sanitize_chemical_dosages_with_meta(
             sections["additional"],
             language="en",
             accepted_sources=accepted_assessments,
@@ -1324,19 +2074,35 @@ async def ask_agriculture(
             question=question,
         )
         total_blocked_dosages += blocked_add
+        all_blocked_qtys.extend(q_add)
+        all_blocked_kinds.update(k_add)
+
+    # Bilingual safety parity (P1.4.3): if blocked in one language, never retain in another!
+    parity_warnings: list[str] = []
+    if all_blocked_qtys:
+        sections, parity_blocks, parity_warnings = enforce_bilingual_safety_parity(
+            sections,
+            blocked_qtys=all_blocked_qtys,
+            blocked_kinds=all_blocked_kinds,
+        )
+        total_blocked_dosages += parity_blocks
 
     effective_high_risk = high_risk or total_blocked_dosages > 0
     effective_warning = (
         HIGH_RISK_CHEMICAL_WARNING
         if high_risk
         else (
-            "Safety block triggered: unsupported or unverified chemical/fertilizer dosage(s) were "
+            "Safety block triggered: unsupported or unverified chemical/fertilizer/trap rate(s) were "
             "removed from this response. Check the current local agricultural university/KVK advisory "
             "and the registered product label."
             if total_blocked_dosages > 0
             else None
         )
     )
+
+    # Enforce requested language isolation AFTER safety blockers & parity checks so leaked
+    # Telugu dosages in English-only mode still trigger high_risk_detected, yet never render.
+    sections = enforce_language_isolation(sections, language_preference)
 
     claim_batch = verify_agriculture_claims_with_meta(
         sections.get("english", ""),
@@ -1349,6 +2115,9 @@ async def ask_agriculture(
         sections.get("telugu", ""),
         accepted_count=len(accepted_assessments),
     )
+    combined_bilingual_warnings = list(dict.fromkeys([*parity_warnings, *bilingual_check.warnings]))
+
+    display_verifications = _sanitize_claim_verifications_for_display(claim_batch.verifications)
 
     return AgricultureAnswer(
         detected_language=detected_lang,
@@ -1357,20 +2126,20 @@ async def ask_agriculture(
         disclaimer=AGRICULTURE_DISCLAIMER,
         ai_available=True,
         sections=sections,
-        sources=sources,
+        sources=display_sources,
         weather_context=weather_context,
         unavailable_integrations=unavailable,
         model_name=result.model,
-        accepted_assessments=accepted_assessments,
+        accepted_assessments=display_assessments,
         rejected_assessments=rejected_assessments,
-        claim_verifications=claim_batch.verifications,
+        claim_verifications=display_verifications,
         total_claims_detected=claim_batch.total_claims_detected,
         verified_claims_count=claim_batch.verified_claims_count,
         unverified_claims_count=claim_batch.unverified_claims_count,
         verification_incomplete=claim_batch.verification_incomplete,
         incomplete_reason=claim_batch.incomplete_reason,
         unverified_reason_counts=claim_batch.unverified_reason_counts,
-        bilingual_warnings=bilingual_check.warnings,
+        bilingual_warnings=combined_bilingual_warnings,
         invalid_citations=bilingual_check.invalid_citations,
         telugu_verification_notice=bilingual_check.unverified_notice,
         weather_stale=weather_stale,

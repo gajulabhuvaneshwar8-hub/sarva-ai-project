@@ -7,6 +7,7 @@ import { ApiError, askAgricultureApi, fetchAgricultureStatus } from "../services
 import type { AgricultureAskResponse, AgricultureStatusResponse } from "../types/api";
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
+import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
 import {
   EmptyState,
   ErrorState,
@@ -70,10 +71,16 @@ export default function Agriculture() {
     } catch (err) {
       setResult(null);
       if (err instanceof ApiError && err.status === 429) {
+        const normalized = err.message.trim().replace(/\.+$/, ".");
+        const baseMsg = normalized
+          ? /[.!?]$/.test(normalized)
+            ? normalized
+            : `${normalized}.`
+          : "Too many requests.";
         const waitNote = err.retryAfterSeconds
           ? ` Please wait about ${err.retryAfterSeconds} second(s) before trying again.`
           : " Please wait a moment before trying again.";
-        setError(`Rate limit reached: ${err.message}${waitNote}`);
+        setError(`Rate limit reached: ${baseMsg}${waitNote}`);
       } else {
         setError(err instanceof Error ? err.message : "Agriculture request failed.");
       }
@@ -353,9 +360,7 @@ export default function Agriculture() {
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
                     Section 1 · Simple English
                   </h2>
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink-primary">
-                    {result.sections.english}
-                  </p>
+                  <StructuredMarkdown content={result.sections.english} />
                 </section>
               )}
 
@@ -367,9 +372,7 @@ export default function Agriculture() {
                   >
                     Section 2 · Simple Telugu
                   </h2>
-                  <p className="whitespace-pre-wrap text-sm text-ink-primary">
-                    {result.sections.telugu}
-                  </p>
+                  <StructuredMarkdown content={result.sections.telugu} />
                 </section>
               )}
 
@@ -378,9 +381,9 @@ export default function Agriculture() {
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
                     Section 3 · Additional Information
                   </h2>
-                  <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-ink-secondary">
-                    {result.sections.additional}
-                  </p>
+                  <div className="mt-1">
+                    <StructuredMarkdown content={result.sections.additional} compact />
+                  </div>
                 </section>
               )}
               <p className="border-t border-surface-border pt-3 text-xs text-ink-secondary">
@@ -436,9 +439,9 @@ export default function Agriculture() {
                       className="rounded-xl border border-surface-border bg-surface-bg p-3 text-xs space-y-1"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <p className="flex-1 text-ink-primary font-medium">
-                          Claim {cv.index}: {cv.claim}
-                        </p>
+                        <div className="flex-1 text-ink-primary font-medium">
+                          <StructuredMarkdown content={`Claim ${cv.index}: ${cv.claim}`} compact />
+                        </div>
                         <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badgeStyle}`}>
                           {cv.status}
                         </span>

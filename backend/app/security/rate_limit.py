@@ -177,15 +177,19 @@ def get_rate_limit_status(settings: Settings) -> dict:
         last_error = _redis_last_error
 
     if not configured:
+        fail_closed = settings.is_production and settings.rate_limit_fail_closed_in_production
         return {
             "state": "unconfigured",
-            "mode": "process-local fallback",
+            "mode": "fail-closed (503)" if fail_closed else "process-local fallback",
             "algorithm": "sliding_window_local",
             "distributed": False,
             "agriculture_rate_limit_per_minute": settings.agriculture_rate_limit_per_minute,
             "last_error": None,
             "warning": (
-                "Shared Redis/Upstash rate limiting is unconfigured; using process-local fallback "
+                "Shared Redis/Upstash rate limiting is unconfigured; production requests fail closed "
+                "with HTTP 503."
+                if fail_closed
+                else "Shared Redis/Upstash rate limiting is unconfigured; using process-local fallback "
                 "(NOT distributed across multiple workers or replicas)."
             ),
         }
@@ -290,6 +294,11 @@ def enforce_rate_limit(request: Request, settings: Settings, scope: str = "api")
             allowed, retry_after = limiter.check(key, max_requests=limit)
     else:
         _set_redis_state("unconfigured", verified=False, error=None)
+        if settings.is_production and settings.rate_limit_fail_closed_in_production:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Shared rate limiting service is not configured for production.",
+            )
         allowed, retry_after = limiter.check(key, max_requests=limit)
 
     if not allowed:

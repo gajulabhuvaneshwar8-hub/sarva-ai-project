@@ -239,6 +239,16 @@ _NON_ADVISORY_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 
+# District/macro planning documents discussing crop choices or water budgets are NOT
+# operational field-stage irrigation or agronomic advisories.
+_DISTRICT_PLAN_DOC_RE = re.compile(
+    r"\b(?:district\s+irrigation\s+plan|water\s+budget|crop\s+diversification|"
+    r"cropping\s+pattern|crop\s+choice|crop\s+choices|suggested\s+crops?\s+for|"
+    r"recommended\s+alternative\s+crops?|shift(?:ing)?\s+from\s+\w+\s+to|"
+    r"area\s+under\s+cultivation|comprehensive\s+district\s+agriculture\s+plan|c-?dap)\b",
+    re.IGNORECASE,
+)
+
 # Canonical crop aliases for exact matching and unrelated-crop detection.
 _CROP_ALIASES: dict[str, tuple[str, ...]] = {
     "paddy": ("paddy", "rice", "oryza", "వరి"),
@@ -251,10 +261,39 @@ _CROP_ALIASES: dict[str, tuple[str, ...]] = {
     "soybean": ("soybean", "soya", "సోయాబీన్"),
     "turmeric": ("turmeric", "curcuma", "పసుపు"),
     "redgram": ("redgram", "red gram", "pigeonpea", "pigeon pea", "arhar", "tur", "కంది"),
+    "greengram": ("greengram", "green gram", "moong", "mungbean", "mung bean", "పెసలు", "పెసర"),
+    "blackgram": ("blackgram", "black gram", "urad", "మినుములు", "మినుము"),
+    "chickpea": ("chickpea", "bengal gram", "bengalgram", "gram", "chana", "శనగ", "శనగలు"),
+    "sunflower": ("sunflower", "helianthus", "పొద్దుతిరుగుడు"),
+    "sorghum": ("sorghum", "jowar", "జొన్న"),
+    "bajra": ("bajra", "pearl millet", "సజ్జలు", "సజ్జ"),
+    "ragi": ("ragi", "finger millet", "రాగులు", "రాగి"),
+    "sesame": ("sesame", "gingelly", "til", "నువ్వులు"),
+    "mustard": ("mustard", "rapeseed", "ఆవాలు"),
+    "castor": ("castor", "ricinus", "ఆముదం"),
+    "safflower": ("safflower", "కుసుమ"),
     "tomato": ("tomato", "solanum lycopersicum", "టమాటా"),
     "onion": ("onion", "allium cepa", "ఉల్లి"),
+    "brinjal": ("brinjal", "eggplant", "aubergine", "వంకాయ"),
+    "okra": ("okra", "bhindi", "ladyfinger", "బెండకాయ", "బెండ"),
+    "potato": ("potato", "బంగాళదుంప"),
+    "cabbage": ("cabbage", "క్యాబేజీ"),
+    "cauliflower": ("cauliflower", "కాలీఫ్లవర్"),
     "banana": ("banana", "musa", "అరటి"),
     "mango": ("mango", "mangifera", "మామిడి"),
+    "citrus": ("citrus", "sweet orange", "acid lime", "lemon", "బత్తాయి", "నిమ్మ"),
+    "coconut": ("coconut", "కొబ్బరి"),
+    "grape": ("grape", "grapes", "ద్రాక్ష"),
+    "pomegranate": ("pomegranate", "దానిమ్మ"),
+    "ginger": ("ginger", "అల్లం"),
+    "coriander": ("coriander", "ధనియాలు", "కొత్తిమీర"),
+    "cumin": ("cumin", "జీలకర్ర"),
+    "tobacco": ("tobacco", "పొగాకు"),
+    "jute": ("jute", "జనపనార"),
+    "barley": ("barley", "బార్లీ"),
+    "pulses": ("pulses", "పప్పుధాన్యాలు"),
+    "oilseeds": ("oilseeds", "నూనెగింజలు"),
+    "millets": ("millets", "చిరుధాన్యాలు"),
 }
 
 _STAGE_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -298,6 +337,8 @@ _QUANTITY_UNIT_RE = re.compile(
     r"lit(?:er|re)s?\s+per\s+(?:acre|ha|hectare)|"
     r"quintals?\s+per\s+(?:ha|hectare)|"
     r"tonnes?\s+per\s+(?:ha|hectare)|"
+    r"(?:(?:sticky|pheromone|light|yellow)\s+)?traps?\s*/\s*(?:acre|ha|hectare)|"
+    r"(?:(?:sticky|pheromone|light|yellow)\s+)?traps?\s+per\s+(?:acre|ha|hectare)|"
     r"percent(?:age)?|%|"
     r"ds\s*/\s*m|"
     r"°\s*c|°\s*f|"
@@ -341,6 +382,8 @@ _UNIT_CANONICAL_MAP: dict[str, tuple[str, str, float | None]] = {
     "ml/l": ("ml/l", "vol_concentration", 1.0),        # base: ml/l
     "g/l": ("g/l", "mass_concentration", 1.0),         # base: g/l
     "mg/l": ("mg/l", "mass_concentration", 0.001),
+    "traps/acre": ("traps/acre", "traps_per_area", 2.47105381),  # base: traps/ha
+    "traps/ha": ("traps/ha", "traps_per_area", 1.0),
     "ppm": ("ppm", "ppm", 1.0),
     "ph": ("ph", "ph", 1.0),
     "ds/m": ("ds/m", "ec", 1.0),
@@ -1117,6 +1160,37 @@ def assess_agri_source(
             region_note=reg_note,
         )
 
+    # Reject district irrigation plans / macro crop-choice documents for operational field advice!
+    if _DISTRICT_PLAN_DOC_RE.search(source.title.lower()) or (
+        _DISTRICT_PLAN_DOC_RE.search(source.snippet.lower())
+        and not _canonical_stage(growth_stage, source.snippet)
+    ):
+        factors.append("Macro/district planning or crop-choice document (not crop-stage field advisory)")
+        return AgriSourceAssessment(
+            source=source,
+            domain=domain,
+            source_tier=tier,
+            quality_level="Medium" if quality == "High" else quality,
+            accepted=False,
+            rejection_reason=(
+                "Document appears to be a district irrigation plan or crop-choice/water-budget "
+                "report rather than a crop-stage field management advisory."
+            ),
+            relevance_score=0.0,
+            crop_matched=False,
+            stage_matched=False,
+            soil_matched=False,
+            region_matched=False,
+            relevance_factors=factors,
+            tier_score=tier_score,
+            region_level=reg_level,
+            region_label=reg_label,
+            region_group=reg_group,
+            region_rank=reg_rank,
+            is_telangana_specific=is_tg,
+            region_note=reg_note,
+        )
+
     canon_crop = _canonical_crop(crop, question)
     crop_matched = False
     other_crops_found: list[str] = []
@@ -1532,6 +1606,9 @@ def _canonicalize_unit(raw_unit: str) -> str:
     u = u.replace("quintals", "quintal").replace("tonnes", "t").replace("tonne", "t")
     u = u.replace("days", "day").replace("hours", "hour").replace("hrs", "hour").replace("hr", "hour")
     u = u.replace("weeks", "week")
+    for prefix in ("sticky", "pheromone", "light", "yellow"):
+        u = u.replace(f"{prefix}traps", "traps").replace(f"{prefix}trap", "traps")
+    u = re.sub(r"\btrap(?=/|$)", "traps", u)
     if u in {"percent", "percentage"}:
         return "%"
     if u == "q/ha":
@@ -1809,6 +1886,7 @@ _TELUGU_UNIT_EXTRACT_RE = re.compile(
     r"(కి\.?\s*గ్రా\.?\s*/\s*(?:ఎకరం|ఎకరానికి|హెక్టార్|హెక్టారుకు)|"
     r"మి\.?\s*లీ\.?\s*/\s*(?:లీటర్|లీటరుకు|ఎకరం|హెక్టార్)|"
     r"గ్రా\.?\s*/\s*(?:లీటర్|లీటరుకు|ఎకరం|హెక్టార్)|"
+    r"(?:జిగురు\s*|ఫెరోమోన్\s*|లైట్\s*)?(?:ట్రాప్స్?|ఎరలు|ఉచ్చులు)\s*/\s*(?:ఎకరం|ఎకరానికి|హెక్టార్|హెక్టారుకు)|"
     r"సెం\.?\s*మీ\.?|సెంటీమీటర్(?:ల[ుో]?)?|"
     r"మి\.?\s*మీ\.?|మిల్లీమీటర్(?:ల[ుో]?)?|"
     r"కి\.?\s*గ్రా\.?|కిలోగ్రామ?ు?ల?[ుో]?|కిలోల[ుో]?|కేజీ(?:ల[ుో]?)?|"
@@ -1822,6 +1900,7 @@ _TELUGU_UNIT_EXTRACT_RE = re.compile(
     r"(\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
     r"(కి\.?\s*గ్రా\.?|కిలోల[ుో]?|కేజీ(?:ల[ుో]?)?|గ్రాముల[ుో]?|గ్రా\.?|"
     r"మి\.?\s*లీ\.?|మిల్లీలీటర్(?:ల[ుో]?)?|లీటర్(?:ల[ుో]?)?|లీటరు|"
+    r"(?:జిగురు\s*|ఫెరోమోన్\s*|లైట్\s*)?(?:ట్రాప్స్?|ఎరలు|ఉచ్చులు)|"
     r"kg|g|ml|l)?"
     r")",
     re.IGNORECASE,
@@ -1862,6 +1941,8 @@ def _canonicalize_te_unit(raw_unit: str, postposition: str = "") -> str:
         base = "week"
     elif "శాతం" in u or u == "%":
         base = "%"
+    elif any(k in u for k in ("ట్రాప్", "ఎరలు", "ఉచ్చులు")):
+        base = "traps"
 
     if "/" in u:
         if any(k in u for k in ("ఎకర",)):
@@ -1871,9 +1952,9 @@ def _canonicalize_te_unit(raw_unit: str, postposition: str = "") -> str:
         if any(k in u for k in ("లీట",)):
             return f"{base}/l" if base else u
     if pp:
-        if "ఎకరానికి" in pp and base in {"kg", "g", "ml", "l"}:
+        if "ఎకరానికి" in pp and base in {"kg", "g", "ml", "l", "traps"}:
             return f"{base}/acre"
-        if "హెక్టారుకు" in pp and base in {"kg", "g", "ml", "l"}:
+        if "హెక్టారుకు" in pp and base in {"kg", "g", "ml", "l", "traps"}:
             return f"{base}/ha"
         if ("లీటరుకు" in pp or "లీటరుకి" in pp) and base in {"ml", "g", "mg"}:
             return f"{base}/l"
@@ -1946,7 +2027,14 @@ def _extract_and_prioritize_claims(
             continue
 
         for raw_sent in re.split(r"(?<=[.!?])\s+", stripped_block):
-            clean = re.sub(r"^[\s\-*•\d.)]+", "", raw_sent).strip()
+            # Strip list bullet/number marker WITHOUT chewing into opening Markdown **bold**.
+            clean = re.sub(r"^(?:\s*[-*•]\s+|\s*\d+[.)]\s+)", "", raw_sent).strip()
+            clean = re.sub(r"^[\s.]+", "", clean).strip()
+            # Unwrap balanced **bold** spans and remove any orphan ** markers so claims never show broken Markdown.
+            clean = re.sub(r"\*\*([^*]+?)\*\*", r"\1", clean)
+            if "**" in clean:
+                clean = clean.replace("**", "")
+            clean = re.sub(r"\s{2,}", " ", clean).strip()
             if len(clean) < 6:
                 continue
             if _HEADING_ONLY_RE.match(clean):
@@ -2185,6 +2273,64 @@ def detect_claim_contradiction(claim: str, passage: str) -> str | None:
     return None
 
 
+_SOURCE_UNCERTAINTY_RE = re.compile(
+    r"\b(?:under\s+investigation|still\s+being\s+(?:studied|investigated)|"
+    r"being\s+carried\s+out\s+under\s+controlled\s+conditions|"
+    r"under\s+controlled\s+conditions\s+to\s+establish|"
+    r"relationship\s+is\s+being\s+studied\s+to\s+establish\s+transmission|"
+    r"field\s+transmission\s+(?:is\s+)?not\s+(?:yet\s+)?established|"
+    r"transmission\s+relationship\s+remains\s+under\s+investigation|"
+    r"not\s+yet\s+confirmed|unconfirmed|suspected|preliminary|hypothesiz\w*|"
+    r"may\s+be\s+associated|possible\s+vector|potential\s+vector|"
+    r"remains?\s+unclear|inconclusive|further\s+(?:study|research)\s+(?:is\s+)?needed|"
+    r"evidence\s+is\s+(?:limited|insufficient)|yet\s+to\s+be\s+established)\b|"
+    r"(?:పరిశోధనలో\s+ఉంది|ఇంకా\s+నిర్ధారించబడలేదు|ధృవీకరించబడలేదు|సందేహాస్పద|ప్రాథమిక)",
+    re.IGNORECASE,
+)
+
+_CLAIM_OVERSTATES_CERTAINTY_RE = re.compile(
+    r"\b(?:confirmed\s+(?:virus\s+)?vector|known\s+(?:virus\s+)?vector|"
+    r"proven\s+(?:to\s+)?(?:transmit|vector|cause)|established\s+(?:virus\s+)?vector|"
+    r"definitely\s+(?:transmits?|causes?|spreads?)|"
+    r"is\s+an?\s+(?:insect\s+|virus\s+)?vector|"
+    r"acts?\s+as\s+an?\s+(?:insect\s+|virus\s+)?vector|"
+    r"serves?\s+as\s+an?\s+(?:insect\s+|virus\s+)?vector|"
+    r"transmits?\s+(?:the\s+)?[a-z\s]{0,20}virus|"
+    r"spreads?\s+(?:the\s+)?[a-z\s]{0,20}virus|"
+    r"vector\s+of\s+[a-z\s]{0,25}(?:virus|disease))\b|"
+    r"(?:నిర్ధారించబడిన\s+వాహకం|వైరస్\s+వ్యాప్తి\s+చేస్తుంది|ఖచ్చితంగా\s+కలిగిస్తుంది)",
+    re.IGNORECASE,
+)
+
+_CLAIM_PRESERVES_UNCERTAINTY_RE = re.compile(
+    r"\b(?:may\s+be\s+associated|may\s+be|possible\s+vector|potential\s+vector|"
+    r"suspected|under\s+investigation|not\s+yet\s+confirmed|not\s+established|"
+    r"field\s+transmission\s+(?:is\s+)?not\s+(?:yet\s+)?established|"
+    r"unconfirmed|preliminary|remains?\s+unclear|unclear|yet\s+to\s+be\s+established|"
+    r"still\s+being\s+(?:studied|investigated)|insufficient\s+evidence)\b|"
+    r"(?:పరిశోధనలో\s+ఉంది|ఇంకా\s+నిర్ధారించబడలేదు|ధృవీకరించబడలేదు|సందేహాస్పద)",
+    re.IGNORECASE,
+)
+
+
+def detect_research_uncertainty_mismatch(claim: str, passage: str) -> str | None:
+    """Block definitive vector/causal claims when source reports preliminary/uncertain research.
+
+    A definitive vector assertion (e.g., 'is an insect vector', 'transmits the virus',
+    'confirmed vector') is rejected even if a caveat like 'under controlled conditions'
+    or 'not yet confirmed' is appended in another clause.
+    """
+    if not claim or not passage:
+        return None
+    if _SOURCE_UNCERTAINTY_RE.search(passage):
+        if _CLAIM_OVERSTATES_CERTAINTY_RE.search(claim):
+            return (
+                "Source reports this relationship as preliminary/under investigation, "
+                "but the claim includes a definitive vector or transmission assertion."
+            )
+    return None
+
+
 def _select_best_supporting_passage(
     claim_tokens: set[str],
     claim_quantities: list[tuple[str, str]],
@@ -2410,10 +2556,15 @@ def verify_agriculture_claims_with_meta(
 
         only_ambiguous = bool(canon_crop and not target_entries and ambiguous_entries)
 
-        # Deterministic contradiction / polarity check BEFORE Supported or Partially Supported!
-        # Opposite-action claims must NEVER be marked Supported even with high keyword overlap.
+        # Deterministic contradiction / polarity check AND preliminary-research overstatement check
+        # BEFORE Supported or Partially Supported!
         contradiction_reason = (
             detect_claim_contradiction(claim, best_passage)
+            if (best_item and best_passage and overlap >= 0.15)
+            else None
+        )
+        uncertainty_mismatch_reason = (
+            detect_research_uncertainty_mismatch(claim, best_passage)
             if (best_item and best_passage and overlap >= 0.15)
             else None
         )
@@ -2446,6 +2597,23 @@ def verify_agriculture_claims_with_meta(
                     quantities_checked=qty_labels,
                     crop=canon_crop,
                     growth_stage=growth_stage,
+                )
+            )
+        elif uncertainty_mismatch_reason and best_item and best_passage:
+            verifications.append(
+                ClaimVerification(
+                    claim=claim,
+                    status="Unsupported",
+                    cited_indices=cited,
+                    reason=uncertainty_mismatch_reason,
+                    quantities_checked=qty_labels,
+                    supporting_source_title=best_item.source.title,
+                    supporting_source_url=best_item.source.url,
+                    supporting_passage=best_passage,
+                    crop=canon_crop,
+                    growth_stage=growth_stage,
+                    region_label=best_item.region_label,
+                    region_group=best_item.region_group,
                 )
             )
         elif contradiction_reason and best_item and best_passage:
@@ -2583,6 +2751,8 @@ def verify_agriculture_claims_with_meta(
             key = "cross_crop_quantity"
         elif "ambiguous multi-crop" in r_low:
             key = "ambiguous_multi_crop"
+        elif "preliminary/under investigation" in r_low or "confirmed vector" in r_low:
+            key = "overstated_research_uncertainty"
         elif "polarity" in r_low or "negation mismatch" in r_low:
             key = "conflicting_polarity"
         elif "differing values" in r_low:
