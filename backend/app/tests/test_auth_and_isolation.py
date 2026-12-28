@@ -386,6 +386,7 @@ async def test_ensure_user_profile_handles_duplicate_insert_safely() -> None:
     second_lookup.scalar_one_or_none.return_value = existing
 
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
     mock_db.execute.side_effect = [first_lookup, second_lookup]
     mock_db.commit.side_effect = IntegrityError("dup", {}, Exception("duplicate key"))
 

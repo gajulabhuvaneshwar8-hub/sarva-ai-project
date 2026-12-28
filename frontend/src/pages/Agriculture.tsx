@@ -71,16 +71,18 @@ export default function Agriculture() {
     } catch (err) {
       setResult(null);
       if (err instanceof ApiError && err.status === 429) {
-        const normalized = err.message.trim().replace(/\.+$/, ".");
-        const baseMsg = normalized
-          ? /[.!?]$/.test(normalized)
-            ? normalized
-            : `${normalized}.`
-          : "Too many requests.";
+        let cleaned = err.message.trim().replace(/^rate limit reached[:.!\s]*/i, "");
+        cleaned = cleaned.replace(/\s*please wait[^.!?]*[.!?]?$/i, "").trim();
+        cleaned = cleaned.replace(/\.+$/, ".");
+        const baseMsg = cleaned
+          ? /[.!?]$/.test(cleaned)
+            ? cleaned
+            : `${cleaned}.`
+          : "";
         const waitNote = err.retryAfterSeconds
           ? ` Please wait about ${err.retryAfterSeconds} second(s) before trying again.`
           : " Please wait a moment before trying again.";
-        setError(`Rate limit reached: ${baseMsg}${waitNote}`);
+        setError(baseMsg ? `Rate limit reached: ${baseMsg}${waitNote}` : `Rate limit reached.${waitNote}`);
       } else {
         setError(err instanceof Error ? err.message : "Agriculture request failed.");
       }

@@ -2302,16 +2302,6 @@ _CLAIM_OVERSTATES_CERTAINTY_RE = re.compile(
     re.IGNORECASE,
 )
 
-_CLAIM_PRESERVES_UNCERTAINTY_RE = re.compile(
-    r"\b(?:may\s+be\s+associated|may\s+be|possible\s+vector|potential\s+vector|"
-    r"suspected|under\s+investigation|not\s+yet\s+confirmed|not\s+established|"
-    r"field\s+transmission\s+(?:is\s+)?not\s+(?:yet\s+)?established|"
-    r"unconfirmed|preliminary|remains?\s+unclear|unclear|yet\s+to\s+be\s+established|"
-    r"still\s+being\s+(?:studied|investigated)|insufficient\s+evidence)\b|"
-    r"(?:పరిశోధనలో\s+ఉంది|ఇంకా\s+నిర్ధారించబడలేదు|ధృవీకరించబడలేదు|సందేహాస్పద)",
-    re.IGNORECASE,
-)
-
 
 def detect_research_uncertainty_mismatch(claim: str, passage: str) -> str | None:
     """Block definitive vector/causal claims when source reports preliminary/uncertain research.
@@ -2841,10 +2831,16 @@ def check_bilingual_and_citation_consistency(
             warnings.append(msg)
 
     if not english_text or not telugu_text:
+        te_only_notice = (
+            "Telugu-only response: citation indices and dosage/trap safety checks were applied, "
+            "but sentence-level factual claim verification currently runs on English prose only."
+            if telugu_text and not english_text
+            else None
+        )
         return BilingualConsistencyResult(
             warnings=warnings,
             invalid_citations=invalid_citations,
-            unverified_notice=None,
+            unverified_notice=te_only_notice,
             consistent=(not warnings and not invalid_citations),
         )
 
