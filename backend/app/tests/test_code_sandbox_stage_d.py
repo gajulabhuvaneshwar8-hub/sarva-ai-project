@@ -46,6 +46,7 @@ def _token() -> str:
         {
             "sub": str(uuid4()),
             "aud": "authenticated",
+            "iss": "https://example-project.supabase.co/auth/v1",
             "exp": datetime.now(timezone.utc) + timedelta(minutes=20),
         },
         TEST_JWT_SECRET,
@@ -157,7 +158,10 @@ async def test_code_validate_checks_ast_and_rejects_unsupported_language(
 async def test_code_execute_sanitizes_response_and_maps_timeout(
     async_client: AsyncClient,
 ) -> None:
-    settings = _settings(sandbox_service_url="http://sandbox.internal:8080")
+    settings = _settings(
+        sandbox_service_url="http://sandbox.internal:8080",
+        sandbox_auth_token="test-sandbox-token",
+    )
     client = SandboxClient(settings)
 
     class _FakeSandbox(SandboxClient):
@@ -232,3 +236,169 @@ def test_isolated_sandbox_worker_valid_syntax_timeout_output_and_secret_isolatio
         )
     assert secret_marker not in sec["stdout"]
     assert "ABSENT" in sec["stdout"]
+
+
+def test_sandbox_http_auth_fail_closed_and_numeric_validation() -> None:
+    from http.server import ThreadingHTTPServer
+    import threading
+    import httpx
+
+    mod = _load_sandbox_server()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), mod.SandboxHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def _req(method: str, path: str, body: dict | None = None, auth: str | None = None) -> tuple[int, dict]:
+        headers = {}
+        if auth is not None:
+            headers["Authorization"] = auth
+        with httpx.Client(trust_env=False, timeout=5) as http_client:
+            resp = http_client.request(
+                method,
+                f"http://127.0.0.1:{port}{path}",
+                json=body,
+                headers=headers,
+            )
+            return resp.status_code, resp.json()
+
+    try:
+        # 1. Empty token -> /execute fails closed with 503 and does NOT execute code; /health stays 200
+        with patch.object(mod, "AUTH_TOKEN", ""):
+            h_status, h_body = _req("GET", "/health")
+            assert h_status == 200
+            assert h_body["status"] == "ok"
+
+            with patch.object(mod, "execute_python_isolated") as exec_mock:
+                e_status, e_body = _req("POST", "/execute", {"language": "python", "code": "print(1)"})
+                assert e_status == 503
+                assert exec_mock.call_count == 0
+                assert "not configured" in e_body["error"].lower()
+
+        # 2. Configured token -> missing & wrong tokens return 401; valid token executes
+        with patch.object(mod, "AUTH_TOKEN", "synthetic-stage-b1-token"):
+            assert _req("POST", "/execute", {"language": "python", "code": "print(1)"})[0] == 401
+            assert _req("POST", "/execute", {"language": "python", "code": "print(1)"}, auth="Bearer wrong")[0] == 401
+
+            ok_status, ok_body = _req(
+                "POST",
+                "/execute",
+                {"language": "python", "code": "print(6 * 7)"},
+                auth="Bearer synthetic-stage-b1-token",
+            )
+            assert ok_status == 200
+            assert ok_body["status"] == "completed"
+            assert ok_body["stdout"].strip() == "42"
+
+            # 3. Numeric parameter validation -> HTTP 400
+            invalid_payloads = [
+                {"language": "python", "code": "print(1)", "timeout_seconds": "abc"},
+                {"language": "python", "code": "print(1)", "timeout_seconds": None},
+                {"language": "python", "code": "print(1)", "timeout_seconds": True},
+                {"language": "python", "code": "print(1)", "timeout_seconds": 0},
+                {"language": "python", "code": "print(1)", "timeout_seconds": -5},
+                {"language": "python", "code": "print(1)", "timeout_seconds": 999},
+                {"language": "python", "code": "print(1)", "max_memory_mb": "big"},
+                {"language": "python", "code": "print(1)", "max_memory_mb": 16},
+                {"language": "python", "code": "print(1)", "max_memory_mb": 4096},
+                {"language": "python", "code": "print(1)", "max_output_bytes": 0},
+                {"language": "python", "code": "print(1)", "max_output_bytes": None},
+                {"language": "python", "code": "print(1)", "max_output_bytes": 9999999},
+            ]
+            for bad in invalid_payloads:
+                b_status, _ = _req("POST", "/execute", bad, auth="Bearer synthetic-stage-b1-token")
+                assert b_status == 400, f"Expected 400 for {bad}, got {b_status}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+async def test_sandbox_client_requires_auth_token() -> None:
+    from app.services.code_sandbox.client import SandboxNotConfiguredError, get_sandbox_status
+
+    no_token_settings = _settings(
+        sandbox_service_url="http://sandbox.internal:8080",
+        sandbox_auth_token="",
+    )
+    st = get_sandbox_status(no_token_settings)
+    assert st["configured"] is False
+    assert "SANDBOX_AUTH_TOKEN" in st["missing_env_vars"]
+
+    client = SandboxClient(no_token_settings)
+    assert client.is_configured() is False
+    with pytest.raises(SandboxNotConfiguredError, match="SANDBOX_AUTH_TOKEN"):
+        await client.execute(language="python", code="print(1)")
+
+
+def test_sandbox_handler_socket_timeout_and_stalled_body() -> None:
+    from http.server import ThreadingHTTPServer
+    import socket
+    import threading
+    import time
+    import httpx
+
+    mod = _load_sandbox_server()
+    assert mod.SandboxHandler.timeout == 5
+
+    observed_timeouts: list[float | None] = []
+
+    class _FastTimeoutHandler(mod.SandboxHandler):
+        timeout = 0.25
+
+        def setup(self) -> None:
+            super().setup()
+            observed_timeouts.append(self.connection.gettimeout())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FastTimeoutHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with patch.object(mod, "AUTH_TOKEN", "synthetic-timeout-token"):
+            # 1. Stalled body declaring Content-Length without sending bytes finishes quickly
+            start = time.monotonic()
+            with socket.create_connection(("127.0.0.1", port), timeout=2.0) as sock:
+                sock.sendall(
+                    b"POST /execute HTTP/1.1\r\n"
+                    b"Host: 127.0.0.1\r\n"
+                    b"Authorization: Bearer synthetic-timeout-token\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Content-Length: 1024\r\n\r\n"
+                )
+                # Server must time out and close without stalling indefinitely
+                sock.settimeout(2.0)
+                chunk = sock.recv(1024)
+                elapsed = time.monotonic() - start
+            assert elapsed < 1.8
+            assert observed_timeouts and observed_timeouts[0] == 0.25
+            assert chunk == b"" or b"400" in chunk or b"408" in chunk or b"503" in chunk
+
+            # 2. Oversized body rejection still returns 413 cleanly without TCP RST race
+            big_sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+            try:
+                big_sock.settimeout(2.0)
+                big_sock.sendall(
+                    b"POST /execute HTTP/1.1\r\n"
+                    b"Host: 127.0.0.1\r\n"
+                    b"Authorization: Bearer synthetic-timeout-token\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Content-Length: 50000\r\n\r\n"
+                )
+                big_raw = big_sock.recv(4096)
+            finally:
+                big_sock.close()
+            assert b" 413 " in big_raw.splitlines()[0]
+
+            # 3. Normal authenticated execution still works
+            with httpx.Client(trust_env=False, timeout=5) as http_client:
+                ok_resp = http_client.post(
+                    f"http://127.0.0.1:{port}/execute",
+                    json={"language": "python", "code": "print(3 + 4)"},
+                    headers={"Authorization": "Bearer synthetic-timeout-token"},
+                )
+                assert ok_resp.status_code == 200
+                assert ok_resp.json()["stdout"].strip() == "7"
+    finally:
+        server.shutdown()
+        server.server_close()

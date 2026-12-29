@@ -7,9 +7,22 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
+_AUTH_HEADER_PATTERN = re.compile(
+    r"(?i)(authorization)\s*[:=]\s*['\"]?(?:(?:bearer|basic)\s+)?([^\s,'\";]+)"
+)
+_BEARER_PATTERN = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
+_PROVIDER_PREFIX_PATTERN = re.compile(r"\b(?:AIza[0-9A-Za-z_-]{10,}|tvly-[0-9A-Za-z_-]{6,})")
 _SECRET_PATTERN = re.compile(
     r"(?i)(api[_-]?key|secret|password|token|authorization)\s*[:=]\s*['\"]?([^\s,'\";]+)"
 )
+
+
+def _redact_sensitive_text(message: str) -> str:
+    sanitized = _AUTH_HEADER_PATTERN.sub(r"\1=[REDACTED]", message)
+    sanitized = _BEARER_PATTERN.sub("[REDACTED]", sanitized)
+    sanitized = _PROVIDER_PREFIX_PATTERN.sub("[REDACTED]", sanitized)
+    sanitized = _SECRET_PATTERN.sub(r"\1=[REDACTED]", sanitized)
+    return sanitized
 
 
 class SecretRedactionFilter(logging.Filter):
@@ -17,8 +30,8 @@ class SecretRedactionFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        if _SECRET_PATTERN.search(message):
-            sanitized = _SECRET_PATTERN.sub(r"\1=[REDACTED]", message)
+        sanitized = _redact_sensitive_text(message)
+        if sanitized != message:
             record.msg = sanitized
             record.args = ()
         return True
@@ -37,7 +50,9 @@ class JsonFormatter(logging.Formatter):
         if hasattr(record, "request_id"):
             payload["request_id"] = record.request_id
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = _redact_sensitive_text(
+                self.formatException(record.exc_info)
+            )
         return json.dumps(payload, ensure_ascii=False)
 
 

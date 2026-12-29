@@ -109,6 +109,7 @@ def _mint_hs256(
         {
             "sub": sub or str(uuid4()),
             "aud": aud,
+            "iss": "https://example-project.supabase.co/auth/v1",
             "role": "authenticated",
             "exp": datetime.now(timezone.utc) + expires_delta,
             "email": "tester@example.com",

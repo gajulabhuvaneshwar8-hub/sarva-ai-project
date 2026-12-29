@@ -1,6 +1,7 @@
 """FastAPI application factory for SarvaAI."""
 
 import logging
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ from app.utils.exceptions import register_exception_handlers
 from app.utils.logging import configure_logging
 
 logger = logging.getLogger(__name__)
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 @asynccontextmanager
@@ -46,6 +48,17 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
 def create_app() -> FastAPI:
     """Build and configure the SarvaAI FastAPI application."""
     settings = get_settings()
+    cors_origins = settings.cors_origin_list
+    if settings.is_production and any(origin == "*" for origin in cors_origins):
+        raise ValueError(
+            "Wildcard '*' CORS origin is not allowed when ENVIRONMENT=production."
+        )
+
+    docs_paths = (
+        set()
+        if settings.is_production
+        else {"/docs", "/docs/oauth2-redirect", "/redoc", f"{settings.api_v1_prefix}/openapi.json"}
+    )
 
     app = FastAPI(
         title=settings.app_name,
@@ -59,7 +72,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origin_list,
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-CSRF-Token"],
@@ -69,7 +82,12 @@ def create_app() -> FastAPI:
     async def request_context_and_security_headers(
         request: Request, call_next
     ) -> Response:
-        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        raw_request_id = request.headers.get("X-Request-ID")
+        request_id = (
+            raw_request_id
+            if raw_request_id and _REQUEST_ID_RE.fullmatch(raw_request_id)
+            else str(uuid.uuid4())
+        )
         request.state.request_id = request_id
         response: Response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
@@ -77,6 +95,14 @@ def create_app() -> FastAPI:
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
+        if settings.is_production:
+            response.headers["Strict-Transport-Security"] = (
+                "max-age=31536000; includeSubDomains"
+            )
+        if request.url.path not in docs_paths:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; frame-ancestors 'none'"
+            )
         return response
 
     register_exception_handlers(app)

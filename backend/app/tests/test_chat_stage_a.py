@@ -57,6 +57,7 @@ def _token(sub: UUID) -> str:
             "sub": str(sub),
             "email": "tester@example.com",
             "aud": "authenticated",
+            "iss": "https://example-project.supabase.co/auth/v1",
             "role": "authenticated",
             "exp": datetime.now(timezone.utc) + timedelta(minutes=30),
         },

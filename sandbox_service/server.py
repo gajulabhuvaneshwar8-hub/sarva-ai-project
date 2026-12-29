@@ -151,16 +151,51 @@ def execute_python_isolated(
             }
 
 
+def _parse_bounded_int(
+    payload: dict,
+    field_name: str,
+    default: int,
+    *,
+    min_val: int,
+    max_val: int,
+) -> int:
+    """Strictly parse and bound an optional integer execution parameter."""
+    if field_name not in payload:
+        return default
+    raw = payload[field_name]
+    if raw is None or isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"'{field_name}' must be an integer between {min_val} and {max_val}.")
+    if raw < min_val or raw > max_val:
+        raise ValueError(f"'{field_name}' must be between {min_val} and {max_val}.")
+    return raw
+
+
 class SandboxHandler(BaseHTTPRequestHandler):
+    # Applied by StreamRequestHandler.setup() to every accepted client connection.
+    timeout = 5
+
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         # Suppress default request logging to avoid leaking submitted code or tokens
         return
+
+    def _drain_small_body(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return
+        if 0 < length <= MAX_CODE_BYTES + 4096:
+            try:
+                self.rfile.read(length)
+            except (TimeoutError, OSError):
+                self.close_connection = True
 
     def _send_json(self, code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
         self.wfile.write(body)
 
@@ -172,15 +207,21 @@ class SandboxHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/execute":
+            self._drain_small_body()
             self._send_json(404, {"error": "Not found"})
             return
 
-        if AUTH_TOKEN:
-            auth_header = self.headers.get("Authorization", "")
-            expected = f"Bearer {AUTH_TOKEN}"
-            if not hmac.compare_digest(auth_header, expected):
-                self._send_json(401, {"error": "Unauthorized"})
-                return
+        if not AUTH_TOKEN:
+            self._drain_small_body()
+            self._send_json(503, {"error": "Sandbox authentication is not configured."})
+            return
+
+        auth_header = self.headers.get("Authorization", "")
+        expected = f"Bearer {AUTH_TOKEN}"
+        if not hmac.compare_digest(auth_header, expected):
+            self._drain_small_body()
+            self._send_json(401, {"error": "Unauthorized"})
+            return
 
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -193,7 +234,13 @@ class SandboxHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw_body = self.rfile.read(length)
+        except (TimeoutError, OSError):
+            self.close_connection = True
+            return
+
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
         except Exception:
             self._send_json(400, {"error": "Invalid JSON body"})
             return
@@ -210,9 +257,19 @@ class SandboxHandler(BaseHTTPRequestHandler):
             self._send_json(413, {"error": f"Code exceeds {MAX_CODE_BYTES} byte limit."})
             return
 
-        timeout_s = max(1, min(int(payload.get("timeout_seconds") or MAX_TIMEOUT_SECONDS), MAX_TIMEOUT_SECONDS))
-        mem_mb = max(64, min(int(payload.get("max_memory_mb") or DEFAULT_MEMORY_MB), DEFAULT_MEMORY_MB))
-        max_out = max(1024, min(int(payload.get("max_output_bytes") or DEFAULT_OUTPUT_BYTES), DEFAULT_OUTPUT_BYTES))
+        try:
+            timeout_s = _parse_bounded_int(
+                payload, "timeout_seconds", MAX_TIMEOUT_SECONDS, min_val=1, max_val=MAX_TIMEOUT_SECONDS
+            )
+            mem_mb = _parse_bounded_int(
+                payload, "max_memory_mb", DEFAULT_MEMORY_MB, min_val=64, max_val=DEFAULT_MEMORY_MB
+            )
+            max_out = _parse_bounded_int(
+                payload, "max_output_bytes", DEFAULT_OUTPUT_BYTES, min_val=1024, max_val=DEFAULT_OUTPUT_BYTES
+            )
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
 
         result = execute_python_isolated(code, timeout_s, mem_mb, max_out)
         self._send_json(200, result)

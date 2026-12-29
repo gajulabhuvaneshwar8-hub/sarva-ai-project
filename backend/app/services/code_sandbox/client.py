@@ -105,8 +105,14 @@ def get_sandbox_status(settings: Settings) -> dict:
     raw_url = settings.sandbox_service_url.strip()
     parsed = urlparse(raw_url) if raw_url else None
     url_valid = bool(parsed and parsed.scheme in {"http", "https"} and parsed.hostname)
+    token_present = bool(settings.sandbox_auth_token.get_secret_value().strip())
+    missing: list[str] = []
+    if not url_valid:
+        missing.append("SANDBOX_SERVICE_URL")
+    if not token_present:
+        missing.append("SANDBOX_AUTH_TOKEN")
     return {
-        "configured": url_valid,
+        "configured": url_valid and token_present,
         "supported_languages": list(SUPPORTED_SANDBOX_LANGUAGES),
         "limits": {
             "max_code_bytes": MAX_CODE_BYTES,
@@ -114,7 +120,7 @@ def get_sandbox_status(settings: Settings) -> dict:
             "max_memory_mb": settings.sandbox_max_memory_mb,
             "max_output_bytes": settings.sandbox_max_output_bytes,
         },
-        "missing_env_vars": [] if url_valid else ["SANDBOX_SERVICE_URL"],
+        "missing_env_vars": missing,
     }
 
 
@@ -131,7 +137,7 @@ class SandboxClient:
         self._max_output_bytes = settings.sandbox_max_output_bytes
 
     def is_configured(self) -> bool:
-        return bool(self._base_url)
+        return bool(self._base_url and self._auth_token)
 
     async def execute(
         self,
@@ -140,18 +146,24 @@ class SandboxClient:
         code: str,
         timeout_seconds: int | None = None,
     ) -> SandboxExecutionResult:
-        if not self.is_configured():
+        if not self._base_url:
             raise SandboxNotConfiguredError(
                 "Code sandbox service is not configured. Set SANDBOX_SERVICE_URL in backend/.env. "
                 "Local host execution is intentionally disabled."
+            )
+        if not self._auth_token:
+            raise SandboxNotConfiguredError(
+                "Code sandbox authentication is not configured. Set SANDBOX_AUTH_TOKEN in backend/.env. "
+                "Unauthenticated sandbox execution is disabled."
             )
 
         effective_timeout = max(
             1, min(timeout_seconds or self._timeout_seconds, self._timeout_seconds)
         )
-        headers = {"Content-Type": "application/json"}
-        if self._auth_token:
-            headers["Authorization"] = f"Bearer {self._auth_token}"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._auth_token}",
+        }
 
         payload = {
             "language": language,

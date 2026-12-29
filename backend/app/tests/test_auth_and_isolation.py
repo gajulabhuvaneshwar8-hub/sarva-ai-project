@@ -51,6 +51,7 @@ def _mint_hs256_token(
         "sub": sub if sub is not None else str(uuid4()),
         "email": email,
         "aud": audience,
+        "iss": "https://example-project.supabase.co/auth/v1",
         "role": "authenticated",
         "exp": datetime.now(timezone.utc) + expires_delta,
         "user_metadata": {"full_name": "SarvaAI Tester"},
@@ -401,3 +402,40 @@ async def test_ensure_user_profile_handles_duplicate_insert_safely() -> None:
     assert result.id == user_id
     assert result.full_name == "Original Name"
     mock_db.rollback.assert_awaited_once()
+
+
+async def test_hs256_issuer_validation(async_client: AsyncClient) -> None:
+    user_id = str(uuid4())
+    project_url = "https://example-project.supabase.co"
+    app.dependency_overrides[get_settings] = lambda: _make_settings(supabase_url=project_url)
+
+    valid = _mint_hs256_token(sub=user_id)
+    wrong_iss = _mint_hs256_token(
+        sub=user_id,
+        extra_claims={"iss": "https://other-project.supabase.co/auth/v1"},
+    )
+    missing_iss = jwt.encode(
+        {
+            "sub": user_id,
+            "aud": "authenticated",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+        },
+        TEST_JWT_SECRET,
+        algorithm="HS256",
+    )
+
+    verifier = SupabaseJWTVerifier(_make_settings(supabase_url=project_url))
+    assert str(verifier.verify(valid).id) == user_id
+
+    for bad_token in (wrong_iss, missing_iss):
+        resp = await async_client.get(
+            "/api/v1/conversations",
+            headers={"Authorization": f"Bearer {bad_token}"},
+        )
+        assert resp.status_code == 401
+
+    # When supabase_url is intentionally empty, preserve HS256 secret-only compatibility
+    no_url_verifier = SupabaseJWTVerifier(
+        _make_settings(supabase_url="", supabase_jwks_url="")
+    )
+    assert str(no_url_verifier.verify(missing_iss).id) == user_id

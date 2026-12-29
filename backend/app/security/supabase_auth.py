@@ -63,31 +63,38 @@ class SupabaseJWTVerifier:
 
         audience = self._settings.supabase_jwt_audience or "authenticated"
         secret = self._settings.supabase_jwt_secret.get_secret_value().strip()
+        base_url = self._settings.supabase_url.strip().rstrip("/")
+        expected_issuer = f"{base_url}/auth/v1" if base_url else None
 
         try:
             alg = self._get_algorithm(token)
             if alg in _ALLOWED_SYMMETRIC_ALGS:
                 if not secret:
                     raise InvalidTokenError("HS256 secret is not configured.")
+                decode_kwargs: dict[str, Any] = {
+                    "algorithms": _ALLOWED_SYMMETRIC_ALGS,
+                    "audience": audience,
+                    "options": {"require": ["exp", "sub"]},
+                }
+                if expected_issuer:
+                    decode_kwargs["issuer"] = expected_issuer
+                    decode_kwargs["options"] = {"require": ["exp", "sub", "iss"]}
                 claims = jwt.decode(
                     token,
                     secret,
-                    algorithms=_ALLOWED_SYMMETRIC_ALGS,
-                    audience=audience,
-                    options={"require": ["exp", "sub"]},
+                    **decode_kwargs,
                 )
             elif alg in _ALLOWED_ASYMMETRIC_ALGS:
                 if self._jwks_client is None:
                     raise InvalidTokenError("JWKS endpoint is not configured.")
                 signing_key = self._jwks_client.get_signing_key_from_jwt(token)
-                decode_kwargs: dict[str, Any] = {
+                decode_kwargs = {
                     "algorithms": _ALLOWED_ASYMMETRIC_ALGS,
                     "audience": audience,
                     "options": {"require": ["exp", "sub"]},
                 }
-                base_url = self._settings.supabase_url.strip().rstrip("/")
-                if base_url:
-                    decode_kwargs["issuer"] = f"{base_url}/auth/v1"
+                if expected_issuer:
+                    decode_kwargs["issuer"] = expected_issuer
                 claims = jwt.decode(
                     token,
                     signing_key.key,

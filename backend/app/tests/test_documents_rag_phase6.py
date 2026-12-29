@@ -72,6 +72,7 @@ def _token(user_id: UUID | None = None) -> str:
         {
             "sub": str(user_id or uuid4()),
             "aud": "authenticated",
+            "iss": "https://example-project.supabase.co/auth/v1",
             "exp": datetime.now(timezone.utc) + timedelta(minutes=20),
         },
         TEST_JWT_SECRET,
