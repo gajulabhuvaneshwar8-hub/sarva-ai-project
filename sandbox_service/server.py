@@ -178,16 +178,18 @@ class SandboxHandler(BaseHTTPRequestHandler):
         # Suppress default request logging to avoid leaking submitted code or tokens
         return
 
-    def _drain_small_body(self) -> None:
+    def _drain_small_body(self) -> bool:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            return
+            return True
         if 0 < length <= MAX_CODE_BYTES + 4096:
             try:
                 self.rfile.read(length)
             except (TimeoutError, OSError):
                 self.close_connection = True
+                return False
+        return True
 
     def _send_json(self, code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -207,19 +209,22 @@ class SandboxHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/execute":
-            self._drain_small_body()
+            if not self._drain_small_body():
+                return
             self._send_json(404, {"error": "Not found"})
             return
 
         if not AUTH_TOKEN:
-            self._drain_small_body()
+            if not self._drain_small_body():
+                return
             self._send_json(503, {"error": "Sandbox authentication is not configured."})
             return
 
         auth_header = self.headers.get("Authorization", "")
         expected = f"Bearer {AUTH_TOKEN}"
         if not hmac.compare_digest(auth_header, expected):
-            self._drain_small_body()
+            if not self._drain_small_body():
+                return
             self._send_json(401, {"error": "Unauthorized"})
             return
 

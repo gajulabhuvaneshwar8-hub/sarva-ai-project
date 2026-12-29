@@ -98,10 +98,19 @@ async def test_b5_request_id_validation_and_dev_headers() -> None:
         assert too_long.headers["x-request-id"] != oversized
         UUID(too_long.headers["x-request-id"])
 
-        # Dev docs remain usable without restrictive API CSP
-        docs = await client.get("/docs")
-        assert docs.status_code == 200
-        assert "content-security-policy" not in docs.headers
+        # Dev docs and OpenAPI remain usable without restrictive API CSP
+        for doc_path in ("/docs", "/redoc", "/api/v1/openapi.json"):
+            doc_resp = await client.get(doc_path)
+            assert doc_resp.status_code == 200, f"Expected 200 for {doc_path}"
+            assert "content-security-policy" not in doc_resp.headers, f"Unexpected CSP on {doc_path}"
+
+        # Unknown route with invalid X-Request-ID returns matching regenerated UUID in header & JSON error
+        not_found = await client.get("/api/v1/does-not-exist", headers={"X-Request-ID": "bad!<id>"})
+        assert not_found.status_code == 404
+        header_rid = not_found.headers["x-request-id"]
+        assert header_rid != "bad!<id>"
+        UUID(header_rid)
+        assert not_found.json()["error"]["request_id"] == header_rid
 
 
 async def test_b5_production_hsts_cors_guard_and_preflight() -> None:
@@ -207,3 +216,323 @@ def test_b9_log_redaction_covers_basic_auth_and_exception_tracebacks() -> None:
     assert "ValueError" in payload_aiza["exception"]
     assert "Traceback" in payload_aiza["exception"]
     assert "[REDACTED]" in payload_aiza["exception"]
+
+
+async def test_b21_async_redis_rate_limiter_concurrent_non_blocking_and_429() -> None:
+    import asyncio
+    import json
+    import time
+    import httpx
+    from fastapi import HTTPException
+    from app.security.rate_limit import (
+        _agriculture_limiter,
+        async_close_rate_limit_client,
+        async_enforce_rate_limit,
+        get_rate_limit_status,
+        reset_rate_limit_state,
+    )
+
+    reset_rate_limit_state()
+    _agriculture_limiter.reset()
+    counter = 0
+    counter_lock = asyncio.Lock()
+
+    async def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal counter
+        assert request.headers.get("Authorization") == "Bearer mock-b2-token"
+        await asyncio.sleep(0.05)
+        async with counter_lock:
+            counter += 1
+            if counter <= 3:
+                return httpx.Response(200, json={"result": [1, 0]})
+            return httpx.Response(200, json={"result": [0, 37]})
+
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        agriculture_rate_limit_per_minute=3,
+        redis_rest_url="https://mock-redis.example.test",
+        redis_rest_token="mock-b2-token",
+    )
+    fake_req = SimpleNamespace(
+        state=SimpleNamespace(user_id="b2-conc-user"),
+        headers={},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as mock_client:
+            start = time.monotonic()
+            results = await asyncio.gather(
+                *(
+                    async_enforce_rate_limit(
+                        fake_req,
+                        settings,
+                        scope="agriculture",
+                        async_client=mock_client,
+                    )
+                    for _ in range(10)
+                ),
+                return_exceptions=True,
+            )
+            elapsed = time.monotonic() - start
+
+        allowed = [r for r in results if r is None]
+        blocked = [r for r in results if isinstance(r, HTTPException)]
+        assert len(allowed) == 3
+        assert len(blocked) == 7
+        assert all(exc.status_code == 429 and exc.headers["Retry-After"] == "37" for exc in blocked)
+        # Serial execution would take >= 0.50s; concurrent event loop stays well below that.
+        assert elapsed < 0.35, f"Expected concurrent execution, took {elapsed:.3f}s"
+
+        st = get_rate_limit_status(settings)
+        assert st["state"] == "configured and operational"
+        assert st["distributed"] is True
+        assert "mock-b2-token" not in json.dumps(st)
+    finally:
+        await async_close_rate_limit_client()
+        reset_rate_limit_state()
+        _agriculture_limiter.reset()
+
+
+def test_b21_shared_async_client_pooling_shutdown_and_loop_isolation() -> None:
+    import asyncio
+    from app.security import rate_limit
+
+    rate_limit.reset_rate_limit_state()
+    assert rate_limit._shared_async_client is None
+
+    async def _use_and_close() -> tuple[int, int, int, bool, bool]:
+        c1 = rate_limit.get_shared_async_client(timeout_seconds=1.5)
+        c2 = rate_limit.get_shared_async_client(timeout_seconds=2.5)
+        assert c1 is c2
+        assert c1.trust_env is True
+        assert c1.follow_redirects is False
+        limits = c1._transport._pool._max_connections
+        keepalive = c1._transport._pool._max_keepalive_connections
+        expiry = c1._transport._pool._keepalive_expiry
+        assert (limits, keepalive, expiry) == (50, 20, 30.0)
+        client_id = id(c1)
+
+        await rate_limit.async_close_rate_limit_client()
+        closed_after_first = c1.is_closed
+        # Idempotent second close must not raise
+        await rate_limit.async_close_rate_limit_client()
+
+        c3 = rate_limit.get_shared_async_client(timeout_seconds=2.0)
+        assert c3 is not c1
+        assert not c3.is_closed
+        recreated_id = id(c3)
+        await rate_limit.async_close_rate_limit_client()
+        return client_id, recreated_id, id(asyncio.get_running_loop()), closed_after_first, c3.is_closed
+
+    async def _probe_loop() -> tuple[int, int]:
+        c = rate_limit.get_shared_async_client()
+        assert not c.is_closed
+        cid = id(c)
+        lid = id(asyncio.get_running_loop())
+        await rate_limit.async_close_rate_limit_client()
+        return cid, lid
+
+    try:
+        id1, id3, _, closed1, closed3 = asyncio.run(_use_and_close())
+        assert id1 != id3
+        assert closed1 is True and closed3 is True
+
+        # Second separate event loop must get a fresh open client with zero loop errors
+        cid_a, lid_a = asyncio.run(_probe_loop())
+        cid_b, lid_b = asyncio.run(_probe_loop())
+        assert cid_a != cid_b
+        assert lid_a != lid_b or cid_a != cid_b
+    finally:
+        rate_limit.reset_rate_limit_state()
+
+
+async def test_b21_async_redis_fail_closed_dev_fallback_and_router_path() -> None:
+    import httpx
+    from fastapi import HTTPException
+    from app.config import get_settings
+    from app.security.rate_limit import (
+        _agriculture_limiter,
+        _auth_limiter,
+        async_close_rate_limit_client,
+        async_enforce_rate_limit,
+        get_rate_limit_status,
+        reset_rate_limit_state,
+    )
+
+    reset_rate_limit_state()
+    _agriculture_limiter.reset()
+    _auth_limiter.reset()
+
+    prod_settings = Settings(
+        _env_file=None,
+        environment="production",
+        agriculture_rate_limit_per_minute=2,
+        redis_rest_url="https://secret-b2.example.test",
+        redis_rest_token="secret-b2-token",
+        rate_limit_fail_closed_in_production=True,
+    )
+    fake_req = SimpleNamespace(
+        state=SimpleNamespace(user_id="b2-prod-user"),
+        headers={},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+
+    def _timeout_handler(_: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("simulated timeout")
+
+    def _error_handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="server error")
+
+    def _bad_json_handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"bad": True})
+
+    try:
+        for handler in (_timeout_handler, _error_handler, _bad_json_handler):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+                with pytest.raises(HTTPException) as exc_info:
+                    await async_enforce_rate_limit(
+                        fake_req,
+                        prod_settings,
+                        scope="agriculture",
+                        async_client=mock_client,
+                    )
+            assert exc_info.value.status_code == 503
+            assert "secret-b2-token" not in str(exc_info.value.detail)
+            assert "secret-b2.example.test" not in str(exc_info.value.detail)
+            st = get_rate_limit_status(prod_settings)
+            assert st["state"] == "degraded after Redis failure"
+            assert st["distributed"] is False
+            assert "secret-b2-token" not in str(st)
+        assert len(_agriculture_limiter._buckets) == 0
+
+        # Dev fallback still enforces local limit on Redis outage
+        dev_settings = Settings(
+            _env_file=None,
+            environment="test",
+            agriculture_rate_limit_per_minute=1,
+            redis_rest_url="https://secret-b2.example.test",
+            redis_rest_token="secret-b2-token",
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_error_handler)) as mock_client:
+            await async_enforce_rate_limit(fake_req, dev_settings, scope="agriculture", async_client=mock_client)
+            with pytest.raises(HTTPException) as fb_exc:
+                await async_enforce_rate_limit(fake_req, dev_settings, scope="agriculture", async_client=mock_client)
+        assert fb_exc.value.status_code == 429
+
+        # Router-level rate_limit_dependency uses async shared client path
+        auth_settings = Settings(
+            _env_file=None,
+            environment="test",
+            auth_rate_limit_per_minute=1,
+            redis_rest_url="https://secret-b2.example.test",
+            redis_rest_token="secret-b2-token",
+        )
+        test_app = create_app()
+        test_app.dependency_overrides[get_settings] = lambda: auth_settings
+        calls = 0
+
+        def _router_handler(_: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(200, json={"result": [1, 0] if calls == 1 else [0, 19]})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_router_handler)) as shared_mock:
+            with patch("app.security.rate_limit.get_shared_async_client", return_value=shared_mock):
+                async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as api_client:
+                    r1 = await api_client.get("/api/v1/auth/status")
+                    r2 = await api_client.get("/api/v1/auth/status")
+        assert r1.status_code == 200
+        assert r2.status_code == 429
+        assert r2.headers["retry-after"] == "19"
+        assert calls == 2
+    finally:
+        await async_close_rate_limit_client()
+        reset_rate_limit_state()
+        _agriculture_limiter.reset()
+        _auth_limiter.reset()
+
+
+def test_b22_sliding_window_eviction_and_noop_state_update() -> None:
+    import time
+    from app.security import rate_limit
+
+    limiter = rate_limit.SlidingWindowRateLimiter(max_requests=2, window_seconds=0.05)
+    assert limiter.check("stale-user") == (True, 0)
+    assert "stale-user" in limiter._buckets
+    time.sleep(0.08)
+    assert limiter.check("fresh-user") == (True, 0)
+    assert "stale-user" not in limiter._buckets
+    assert "fresh-user" in limiter._buckets
+
+    rate_limit.reset_rate_limit_state()
+    rate_limit._set_redis_state("configured and operational", verified=True, error=None)
+    # Repeat identical update — state remains intact
+    rate_limit._set_redis_state("configured and operational", verified=True, error=None)
+    assert rate_limit._redis_backend_state == "configured and operational"
+    assert rate_limit._redis_verified_operational is True
+    assert rate_limit._redis_last_error is None
+    rate_limit.reset_rate_limit_state()
+
+
+async def test_b23_code_execute_generic_503_and_status_diagnostics() -> None:
+    from datetime import datetime, timedelta, timezone
+    import jwt
+    from app.api.code import get_sandbox_client
+    from app.config import get_settings
+    from app.services.code_sandbox.client import SandboxClient, SandboxNotConfiguredError
+
+    secret = "b23-test-secret-key-at-least-32-bytes!!!"
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "aud": "authenticated",
+            "iss": "https://example-project.supabase.co/auth/v1",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+        },
+        secret,
+        algorithm="HS256",
+    )
+    missing_token_settings = Settings(
+        _env_file=None,
+        environment="test",
+        supabase_url="https://example-project.supabase.co",
+        supabase_jwt_secret=secret,
+        supabase_jwt_audience="authenticated",
+        sandbox_service_url="http://sandbox.internal:8080",
+        sandbox_auth_token="",
+    )
+    test_app = create_app()
+    test_app.dependency_overrides[get_settings] = lambda: missing_token_settings
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
+        st = await client.get("/api/v1/code/status")
+        assert st.status_code == 200
+        assert st.json()["configured"] is False
+        assert "SANDBOX_AUTH_TOKEN" in st.json()["missing_env_vars"]
+        assert "SANDBOX_SERVICE_URL" not in st.json()["missing_env_vars"]
+
+        exec_resp = await client.post(
+            "/api/v1/code/execute",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"language": "python", "code": "print(1)"},
+        )
+        assert exec_resp.status_code == 503
+        assert exec_resp.json()["error"]["message"] == "Code sandbox service is not configured."
+
+        class _RaisesNotConfigured(SandboxClient):
+            def is_configured(self) -> bool:
+                return True
+
+            async def execute(self, *, language, code, timeout_seconds=None):
+                raise SandboxNotConfiguredError("Set SANDBOX_SERVICE_URL in backend/.env.")
+
+        test_app.dependency_overrides[get_sandbox_client] = lambda: _RaisesNotConfigured(missing_token_settings)
+        exec_resp2 = await client.post(
+            "/api/v1/code/execute",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"language": "python", "code": "print(1)"},
+        )
+        assert exec_resp2.status_code == 503
+        assert exec_resp2.json()["error"]["message"] == "Code sandbox service is not configured."

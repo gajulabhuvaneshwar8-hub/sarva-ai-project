@@ -65,7 +65,7 @@ async def code_execute(
 ) -> CodeExecuteResponse:
     """Forward validated code strictly to the isolated sandbox microservice.
 
-    Fails closed (HTTP 503) when SANDBOX_SERVICE_URL is missing. Never executes
+    Fails closed (HTTP 503) when the sandbox service is not configured. Never executes
     user code inside the FastAPI server process or on the host.
     """
     lang = payload.language.strip().lower()
@@ -90,10 +90,7 @@ async def code_execute(
     if not client.is_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Code sandbox service is not configured (SANDBOX_SERVICE_URL missing). "
-                "Local host execution is disabled for security."
-            ),
+            detail="Code sandbox service is not configured.",
         )
 
     try:
@@ -105,7 +102,7 @@ async def code_execute(
     except SandboxNotConfiguredError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail="Code sandbox service is not configured.",
         ) from exc
     except SandboxTimeoutError as exc:
         raise HTTPException(

@@ -18,7 +18,8 @@ Safety guarantees:
   Redis failure fails closed with HTTP 503 rather than silently pretending distributed protection.
 """
 
-from collections import defaultdict, deque
+import asyncio
+from collections import deque
 import logging
 import threading
 import time
@@ -52,19 +53,78 @@ _redis_backend_state: str = "unconfigured"  # "unconfigured" | "configured and o
 _redis_last_error: str | None = None
 _redis_verified_operational: bool = False
 
+_REDIS_POOL_LIMITS = httpx.Limits(
+    max_connections=50,
+    max_keepalive_connections=20,
+    keepalive_expiry=30.0,
+)
+_client_lock = threading.Lock()
+_shared_async_client_loop: asyncio.AbstractEventLoop | None = None
+_shared_async_client: httpx.AsyncClient | None = None
+
+
+def get_shared_async_client(*, timeout_seconds: float = 2.0) -> httpx.AsyncClient:
+    """Return a lazily created AsyncClient bound strictly to the current running event loop."""
+    global _shared_async_client_loop, _shared_async_client
+    loop = asyncio.get_running_loop()
+    with _client_lock:
+        if (
+            _shared_async_client is not None
+            and _shared_async_client_loop is loop
+            and not _shared_async_client.is_closed
+        ):
+            return _shared_async_client
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_seconds),
+            limits=_REDIS_POOL_LIMITS,
+            follow_redirects=False,
+            trust_env=True,
+        )
+        _shared_async_client_loop = loop
+        _shared_async_client = client
+        return client
+
+
+async def async_close_rate_limit_client() -> None:
+    """Safely and idempotently close the shared AsyncClient owned by the current event loop."""
+    global _shared_async_client_loop, _shared_async_client
+    running_loop = asyncio.get_running_loop()
+    with _client_lock:
+        client = _shared_async_client
+        owner_loop = _shared_async_client_loop
+        _shared_async_client = None
+        _shared_async_client_loop = None
+    if (
+        client is not None
+        and owner_loop is running_loop
+        and not owner_loop.is_closed()
+        and not client.is_closed
+    ):
+        await client.aclose()
+
 
 def reset_rate_limit_state() -> None:
-    """Reset runtime limiter health state (used in tests)."""
+    """Reset runtime limiter health state and drop any cached async client reference (used in tests)."""
     global _redis_backend_state, _redis_last_error, _redis_verified_operational
+    global _shared_async_client_loop, _shared_async_client
     with _state_lock:
         _redis_backend_state = "unconfigured"
         _redis_last_error = None
         _redis_verified_operational = False
+    with _client_lock:
+        _shared_async_client_loop = None
+        _shared_async_client = None
 
 
 def _set_redis_state(state: str, *, verified: bool, error: str | None = None) -> None:
     global _redis_backend_state, _redis_last_error, _redis_verified_operational
     with _state_lock:
+        if (
+            _redis_backend_state == state
+            and _redis_verified_operational == verified
+            and _redis_last_error == error
+        ):
+            return
         _redis_backend_state = state
         _redis_verified_operational = verified
         _redis_last_error = error
@@ -76,8 +136,18 @@ class SlidingWindowRateLimiter:
     def __init__(self, max_requests: int, window_seconds: int = 60) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
-        self._buckets: dict[str, deque[float]] = defaultdict(deque)
+        self._buckets: dict[str, deque[float]] = {}
+        self._last_prune: float = time.monotonic()
         self._lock = threading.Lock()
+
+    def _prune_expired_locked(self, cutoff: float) -> None:
+        expired_keys = [
+            key
+            for key, bucket in self._buckets.items()
+            if not bucket or bucket[-1] <= cutoff
+        ]
+        for key in expired_keys:
+            del self._buckets[key]
 
     def check(self, key: str, *, max_requests: int | None = None) -> tuple[bool, int]:
         """Atomically check and record a request. Returns (allowed, retry_after_seconds)."""
@@ -85,14 +155,25 @@ class SlidingWindowRateLimiter:
         with self._lock:
             now = time.monotonic()
             cutoff = now - self.window_seconds
-            bucket = self._buckets[key]
-            while bucket and bucket[0] <= cutoff:
-                bucket.popleft()
+            if now - self._last_prune >= max(float(self.window_seconds), 0.05):
+                self._prune_expired_locked(cutoff)
+                self._last_prune = now
 
-            if len(bucket) >= effective_limit:
+            bucket = self._buckets.get(key)
+            if bucket is not None:
+                while bucket and bucket[0] <= cutoff:
+                    bucket.popleft()
+                if not bucket:
+                    del self._buckets[key]
+                    bucket = None
+
+            if bucket is not None and len(bucket) >= effective_limit:
                 retry_after = max(1, int(self.window_seconds - (now - bucket[0])) + 1)
                 return False, retry_after
 
+            if bucket is None:
+                bucket = deque()
+                self._buckets[key] = bucket
             bucket.append(now)
             return True, 0
 
@@ -100,6 +181,7 @@ class SlidingWindowRateLimiter:
         """Clear recorded windows (used in tests)."""
         with self._lock:
             self._buckets.clear()
+            self._last_prune = time.monotonic()
 
 
 class UpstashRestRateLimiter:
@@ -114,19 +196,20 @@ class UpstashRestRateLimiter:
         *,
         window_seconds: int = 60,
         timeout_seconds: float = 2.0,
+        async_client: httpx.AsyncClient | None = None,
     ) -> None:
         self._rest_url = rest_url.rstrip("/")
         self._rest_token = rest_token
         self.window_seconds = window_seconds
         self._timeout_seconds = timeout_seconds
+        self._async_client = async_client
 
     def is_configured(self) -> bool:
         return bool(self._rest_url and self._rest_token)
 
-    def check(self, key: str, *, max_requests: int) -> tuple[bool, int]:
-        """Execute atomic Redis Lua fixed-window check via REST. Raises RuntimeError on failure."""
+    def _build_eval_payload(self, key: str, *, max_requests: int) -> list[str]:
         redis_key = f"sarvaai:rl:{key}"
-        payload = [
+        return [
             "EVAL",
             _ATOMIC_FIXED_WINDOW_LUA,
             "1",
@@ -134,17 +217,9 @@ class UpstashRestRateLimiter:
             str(self.window_seconds),
             str(max_requests),
         ]
-        try:
-            with httpx.Client(timeout=self._timeout_seconds) as client:
-                resp = client.post(
-                    self._rest_url,
-                    headers={"Authorization": f"Bearer {self._rest_token}"},
-                    json=payload,
-                )
-        except httpx.RequestError as exc:
-            # Never log URL or credentials!
-            raise RuntimeError(f"Redis rate-limit backend unreachable ({type(exc).__name__}).") from exc
 
+    @staticmethod
+    def _parse_eval_response(resp: httpx.Response) -> tuple[bool, int]:
         if resp.status_code >= 400:
             raise RuntimeError(f"Redis rate-limit backend returned HTTP {resp.status_code}.")
 
@@ -158,6 +233,49 @@ class UpstashRestRateLimiter:
             return allowed, max(0, retry_after)
         except (ValueError, TypeError) as exc:
             raise RuntimeError("Redis rate-limit backend returned an invalid payload.") from exc
+
+    def check(self, key: str, *, max_requests: int) -> tuple[bool, int]:
+        """Execute atomic Redis Lua fixed-window check synchronously. Raises RuntimeError on failure."""
+        payload = self._build_eval_payload(key, max_requests=max_requests)
+        try:
+            with httpx.Client(timeout=self._timeout_seconds) as client:
+                resp = client.post(
+                    self._rest_url,
+                    headers={"Authorization": f"Bearer {self._rest_token}"},
+                    json=payload,
+                )
+        except httpx.RequestError as exc:
+            # Never log URL or credentials!
+            raise RuntimeError(f"Redis rate-limit backend unreachable ({type(exc).__name__}).") from exc
+
+        return self._parse_eval_response(resp)
+
+    async def async_check(self, key: str, *, max_requests: int) -> tuple[bool, int]:
+        """Execute atomic Redis Lua fixed-window check asynchronously using a pooled client."""
+        payload = self._build_eval_payload(key, max_requests=max_requests)
+        client = (
+            self._async_client
+            if self._async_client is not None
+            else get_shared_async_client(timeout_seconds=self._timeout_seconds)
+        )
+        timeout = httpx.Timeout(
+            connect=self._timeout_seconds,
+            read=self._timeout_seconds,
+            write=self._timeout_seconds,
+            pool=self._timeout_seconds,
+        )
+        try:
+            resp = await client.post(
+                self._rest_url,
+                headers={"Authorization": f"Bearer {self._rest_token}"},
+                json=payload,
+                timeout=timeout,
+            )
+        except httpx.RequestError as exc:
+            # Never log URL or credentials!
+            raise RuntimeError(f"Redis rate-limit backend unreachable ({type(exc).__name__}).") from exc
+
+        return self._parse_eval_response(resp)
 
 
 _global_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60)
@@ -260,47 +378,41 @@ def _resolve_limiter_and_limit(scope: str, settings: Settings) -> tuple[SlidingW
     return _global_limiter, settings.rate_limit_per_minute
 
 
-def enforce_rate_limit(request: Request, settings: Settings, scope: str = "api") -> None:
-    """Enforce scoped rate limit via Redis fixed-window when operational, else fail closed (prod) or local fallback."""
-    limiter, limit = _resolve_limiter_and_limit(scope, settings)
-    key = _client_key(
-        request,
-        scope,
-        trust_proxy_headers=settings.trust_proxy_headers,
-    )
+def _handle_redis_failure(
+    exc: RuntimeError,
+    *,
+    limiter: SlidingWindowRateLimiter,
+    key: str,
+    limit: int,
+    settings: Settings,
+) -> tuple[bool, int]:
+    _set_redis_state("degraded after Redis failure", verified=False, error=str(exc))
+    logger.warning("Shared rate limiter degraded after Redis failure: %s", exc)
+    if settings.is_production and settings.rate_limit_fail_closed_in_production:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Rate limiting service is temporarily unavailable. Please retry shortly.",
+        ) from exc
+    return limiter.check(key, max_requests=limit)
 
-    rest_url = settings.redis_rest_url.get_secret_value().strip()
-    rest_token = settings.redis_rest_token.get_secret_value().strip()
-    allowed: bool
-    retry_after: int
-    if rest_url and rest_token:
-        shared_limiter = UpstashRestRateLimiter(
-            rest_url=rest_url,
-            rest_token=rest_token,
-            window_seconds=limiter.window_seconds,
-            timeout_seconds=settings.redis_rate_limit_timeout_seconds,
+
+def _handle_unconfigured(
+    *,
+    limiter: SlidingWindowRateLimiter,
+    key: str,
+    limit: int,
+    settings: Settings,
+) -> tuple[bool, int]:
+    _set_redis_state("unconfigured", verified=False, error=None)
+    if settings.is_production and settings.rate_limit_fail_closed_in_production:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Shared rate limiting service is not configured for production.",
         )
-        try:
-            allowed, retry_after = shared_limiter.check(key, max_requests=limit)
-            _set_redis_state("configured and operational", verified=True, error=None)
-        except RuntimeError as exc:
-            _set_redis_state("degraded after Redis failure", verified=False, error=str(exc))
-            logger.warning("Shared rate limiter degraded after Redis failure: %s", exc)
-            if settings.is_production and settings.rate_limit_fail_closed_in_production:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Rate limiting service is temporarily unavailable. Please retry shortly.",
-                ) from exc
-            allowed, retry_after = limiter.check(key, max_requests=limit)
-    else:
-        _set_redis_state("unconfigured", verified=False, error=None)
-        if settings.is_production and settings.rate_limit_fail_closed_in_production:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Shared rate limiting service is not configured for production.",
-            )
-        allowed, retry_after = limiter.check(key, max_requests=limit)
+    return limiter.check(key, max_requests=limit)
 
+
+def _raise_if_blocked(allowed: bool, retry_after: int, *, scope: str) -> None:
     if not allowed:
         detail = (
             "Agriculture assistant rate limit exceeded. Please wait before submitting another question."
@@ -314,6 +426,79 @@ def enforce_rate_limit(request: Request, settings: Settings, scope: str = "api")
         )
 
 
+def enforce_rate_limit(request: Request, settings: Settings, scope: str = "api") -> None:
+    """Enforce scoped rate limit synchronously via Redis fixed-window, else fail closed (prod) or local fallback."""
+    limiter, limit = _resolve_limiter_and_limit(scope, settings)
+    key = _client_key(
+        request,
+        scope,
+        trust_proxy_headers=settings.trust_proxy_headers,
+    )
+
+    rest_url = settings.redis_rest_url.get_secret_value().strip()
+    rest_token = settings.redis_rest_token.get_secret_value().strip()
+    if rest_url and rest_token:
+        shared_limiter = UpstashRestRateLimiter(
+            rest_url=rest_url,
+            rest_token=rest_token,
+            window_seconds=limiter.window_seconds,
+            timeout_seconds=settings.redis_rate_limit_timeout_seconds,
+        )
+        try:
+            allowed, retry_after = shared_limiter.check(key, max_requests=limit)
+            _set_redis_state("configured and operational", verified=True, error=None)
+        except RuntimeError as exc:
+            allowed, retry_after = _handle_redis_failure(
+                exc, limiter=limiter, key=key, limit=limit, settings=settings
+            )
+    else:
+        allowed, retry_after = _handle_unconfigured(
+            limiter=limiter, key=key, limit=limit, settings=settings
+        )
+
+    _raise_if_blocked(allowed, retry_after, scope=scope)
+
+
+async def async_enforce_rate_limit(
+    request: Request,
+    settings: Settings,
+    scope: str = "api",
+    *,
+    async_client: httpx.AsyncClient | None = None,
+) -> None:
+    """Enforce scoped rate limit asynchronously via pooled Redis client, else fail closed (prod) or local fallback."""
+    limiter, limit = _resolve_limiter_and_limit(scope, settings)
+    key = _client_key(
+        request,
+        scope,
+        trust_proxy_headers=settings.trust_proxy_headers,
+    )
+
+    rest_url = settings.redis_rest_url.get_secret_value().strip()
+    rest_token = settings.redis_rest_token.get_secret_value().strip()
+    if rest_url and rest_token:
+        shared_limiter = UpstashRestRateLimiter(
+            rest_url=rest_url,
+            rest_token=rest_token,
+            window_seconds=limiter.window_seconds,
+            timeout_seconds=settings.redis_rate_limit_timeout_seconds,
+            async_client=async_client,
+        )
+        try:
+            allowed, retry_after = await shared_limiter.async_check(key, max_requests=limit)
+            _set_redis_state("configured and operational", verified=True, error=None)
+        except RuntimeError as exc:
+            allowed, retry_after = _handle_redis_failure(
+                exc, limiter=limiter, key=key, limit=limit, settings=settings
+            )
+    else:
+        allowed, retry_after = _handle_unconfigured(
+            limiter=limiter, key=key, limit=limit, settings=settings
+        )
+
+    _raise_if_blocked(allowed, retry_after, scope=scope)
+
+
 def rate_limit_dependency(scope: str = "api") -> Callable:
     """Return a FastAPI dependency enforcing configured per-minute rate limits."""
 
@@ -321,6 +506,6 @@ def rate_limit_dependency(scope: str = "api") -> Callable:
         request: Request,
         settings: Settings = Depends(get_settings),
     ) -> None:
-        enforce_rate_limit(request, settings, scope=scope)
+        await async_enforce_rate_limit(request, settings, scope=scope)
 
     return _enforce

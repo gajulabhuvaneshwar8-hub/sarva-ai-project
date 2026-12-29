@@ -103,6 +103,7 @@ async def test_code_endpoints_require_auth_and_fail_closed_503(
     status_resp = await async_client.get("/api/v1/code/status")
     assert status_resp.status_code == 200
     assert status_resp.json()["configured"] is False
+    assert "SANDBOX_SERVICE_URL" in status_resp.json()["missing_env_vars"]
 
     assert (
         await async_client.post(
@@ -121,7 +122,7 @@ async def test_code_endpoints_require_auth_and_fail_closed_503(
         json={"language": "python", "code": "print(1)"},
     )
     assert resp.status_code == 503
-    assert "SANDBOX_SERVICE_URL" in resp.json()["error"]["message"]
+    assert resp.json()["error"]["message"] == "Code sandbox service is not configured."
 
 
 async def test_code_validate_checks_ast_and_rejects_unsupported_language(
@@ -399,6 +400,56 @@ def test_sandbox_handler_socket_timeout_and_stalled_body() -> None:
                 )
                 assert ok_resp.status_code == 200
                 assert ok_resp.json()["stdout"].strip() == "7"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_sandbox_handler_drain_timeout_returns_without_sending_response() -> None:
+    from http.server import ThreadingHTTPServer
+    import socket
+    import threading
+    import time
+
+    mod = _load_sandbox_server()
+    drain_results: list[bool] = []
+    sent_codes: list[int] = []
+
+    class _RecordingTimeoutHandler(mod.SandboxHandler):
+        timeout = 0.25
+
+        def _drain_small_body(self) -> bool:
+            ok = super()._drain_small_body()
+            drain_results.append(ok)
+            return ok
+
+        def _send_json(self, code: int, payload: dict) -> None:
+            sent_codes.append(code)
+            super()._send_json(code, payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _RecordingTimeoutHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with patch.object(mod, "AUTH_TOKEN", "synthetic-drain-token"):
+            start = time.monotonic()
+            with socket.create_connection(("127.0.0.1", port), timeout=2.0) as sock:
+                sock.settimeout(2.0)
+                sock.sendall(
+                    b"POST /execute HTTP/1.1\r\n"
+                    b"Host: 127.0.0.1\r\n"
+                    b"Authorization: Bearer wrong-token\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Content-Length: 512\r\n\r\n"
+                )
+                raw = sock.recv(1024)
+                elapsed = time.monotonic() - start
+            assert elapsed < 1.5
+            assert raw == b""
+            assert drain_results == [False]
+            assert sent_codes == []
     finally:
         server.shutdown()
         server.server_close()
