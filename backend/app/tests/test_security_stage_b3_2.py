@@ -35,6 +35,8 @@ def _prod_settings(**overrides) -> Settings:
         "cors_origins": "https://app.sarvaai.example",
         "supabase_url": PROJECT_URL,
         "supabase_jwt_secret": TEST_SECRET,
+        "database_url": "postgresql+asyncpg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
+        "database_sync_url": "postgresql+psycopg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
         "redis_rest_url": "https://mock-redis.example.test",
         "redis_rest_token": "mock-b32-token",
         "rate_limit_fail_closed_in_production": True,

@@ -56,7 +56,6 @@ Thumbs.db
 .nox/
 .pyre/
 .pytype/
-.pytest_cache/
 .coverage.*
 coverage.xml
 
@@ -65,8 +64,9 @@ dist/
 build/
 *.log
 *.pid
-.DS_Store
-Thumbs.db
+
+# Review archives (keep local ZIP bundles untracked)
+sarvaai_*_review.zip
 
 # TypeScript generated cache
 *.tsbuildinfo

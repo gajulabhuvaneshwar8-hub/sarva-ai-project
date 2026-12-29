@@ -115,6 +115,8 @@ def test_b31a_prod_accepts_custom_https_domain_and_rejects_incomplete_auth() -> 
         cors_origins="https://app.sarvaai.example",
         supabase_url="https://auth.sarvaai.example/",
         supabase_jwt_secret=TEST_SECRET,
+        database_url="postgresql+asyncpg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
+        database_sync_url="postgresql+psycopg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
     )
     with patch("app.main.get_settings", return_value=custom):
         app = create_app()
@@ -130,6 +132,8 @@ def test_b31a_prod_accepts_custom_https_domain_and_rejects_incomplete_auth() -> 
             environment="production",
             cors_origins="https://app.sarvaai.example",
             supabase_url="https://auth.sarvaai.example",
+            database_url="postgresql+asyncpg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
+            database_sync_url="postgresql+psycopg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
         )
         with patch("app.main.get_settings", return_value=incomplete):
             with pytest.raises(ValueError, match="authentication verification"):

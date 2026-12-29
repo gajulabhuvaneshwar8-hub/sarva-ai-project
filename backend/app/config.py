@@ -3,12 +3,15 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 from app.security.client_ip import parse_trusted_proxy_cidrs
+
+_DEV_DB_PASSWORD = "sarvaai_dev_password"
 
 _BACKEND_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -155,6 +158,25 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Supabase authentication verification must be configured when ENVIRONMENT=production."
             )
+        self._validate_production_database_url(self.database_url, "DATABASE_URL")
+        self._validate_production_database_url(self.database_sync_url, "DATABASE_SYNC_URL")
+
+    @staticmethod
+    def _validate_production_database_url(raw_db_url: str, env_name: str) -> None:
+        if not raw_db_url or not raw_db_url.strip():
+            raise ValueError(f"{env_name} must be configured when ENVIRONMENT=production.")
+        try:
+            parsed = make_url(raw_db_url.strip())
+        except Exception as exc:
+            raise ValueError(
+                f"{env_name} must be a valid database URL when ENVIRONMENT=production."
+            ) from exc
+        password = parsed.password
+        if password is not None:
+            if password == _DEV_DB_PASSWORD or unquote(password) == _DEV_DB_PASSWORD:
+                raise ValueError(
+                    f"{env_name} must not use the default development password when ENVIRONMENT=production."
+                )
 
     @property
     def cors_origin_list(self) -> list[str]:

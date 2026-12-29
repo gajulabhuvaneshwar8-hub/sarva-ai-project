@@ -11,7 +11,7 @@ RUN groupadd --gid 10001 sarvaai && \
     useradd --uid 10001 --gid sarvaai --create-home --shell /bin/bash sarvaai
 
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install -r requirements.txt
 
 COPY app ./app
 
