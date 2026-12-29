@@ -33,7 +33,13 @@ async def test_b4_audit_ignores_spoofed_forwarded_for_when_proxy_untrusted() -> 
     mock_db.add = MagicMock(side_effect=added.append)
 
     req = _make_request(client_host="198.51.100.10", forwarded_for="203.0.113.99, 10.0.0.1")
-    with patch("app.security.audit.get_settings", return_value=SimpleNamespace(trust_proxy_headers=False)):
+    with patch(
+        "app.security.audit.get_settings",
+        return_value=SimpleNamespace(
+            trust_proxy_headers=False,
+            trusted_proxy_cidrs="",
+        ),
+    ):
         await record_audit_event(
             mock_db,
             user_id=uuid4(),
@@ -51,7 +57,13 @@ async def test_b4_audit_uses_forwarded_for_when_proxy_trusted() -> None:
     mock_db.add = MagicMock(side_effect=added.append)
 
     req = _make_request(client_host="10.0.0.1", forwarded_for="203.0.113.55, 10.0.0.1")
-    with patch("app.security.audit.get_settings", return_value=SimpleNamespace(trust_proxy_headers=True)):
+    with patch(
+        "app.security.audit.get_settings",
+        return_value=SimpleNamespace(
+            trust_proxy_headers=True,
+            trusted_proxy_cidrs="10.0.0.1/32",
+        ),
+    ):
         await record_audit_event(
             mock_db,
             user_id=uuid4(),
@@ -119,7 +131,12 @@ async def test_b5_production_hsts_cors_guard_and_preflight() -> None:
         with pytest.raises(ValueError, match="Wildcard '\\*' CORS"):
             create_app()
 
-    good_prod = Settings(environment="production", cors_origins="https://app.sarvaai.example")
+    good_prod = Settings(
+        environment="production",
+        cors_origins="https://app.sarvaai.example",
+        supabase_url="https://example-project.supabase.co",
+        supabase_jwt_secret="stage-b1-prod-test-secret-32-bytes!!",
+    )
     with patch("app.main.get_settings", return_value=good_prod):
         prod_app = create_app()
     async with AsyncClient(transport=ASGITransport(app=prod_app), base_url="https://api.test") as client:

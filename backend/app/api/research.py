@@ -11,7 +11,10 @@ from app.schemas.research import (
     ResearchStatusResponse,
     SearchSourceItem,
 )
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import AuthenticatedUser, get_current_user
 from app.services.ai.providers import ProviderNotConfiguredError, build_llm_provider
 from app.services.research.providers import (
@@ -51,7 +54,10 @@ async def research_status(settings: Settings = Depends(get_settings)) -> Researc
     "/search",
     response_model=ResearchSearchResponse,
     summary="Search the live web and synthesize a citation-grounded bilingual answer",
-    dependencies=[Depends(rate_limit_dependency("api"))],
+    dependencies=[
+        Depends(rate_limit_dependency("api")),
+        Depends(user_rate_limit_dependency("expensive")),
+    ],
 )
 async def research_search(
     payload: ResearchSearchRequest,

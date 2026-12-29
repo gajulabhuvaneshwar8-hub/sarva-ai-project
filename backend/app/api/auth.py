@@ -7,7 +7,10 @@ from app.config import Settings, get_settings
 from app.database import get_db
 from app.schemas.auth import AuthStatusResponse, UserProfileResponse, UserProfileUpdate
 from app.security.audit import record_audit_event
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import (
     AuthenticatedUser,
     ensure_user_profile,
@@ -37,7 +40,10 @@ async def auth_status(settings: Settings = Depends(get_settings)) -> AuthStatusR
     "/me",
     response_model=UserProfileResponse,
     summary="Get authenticated user profile",
-    dependencies=[Depends(rate_limit_dependency("auth"))],
+    dependencies=[
+        Depends(rate_limit_dependency("auth")),
+        Depends(user_rate_limit_dependency("auth")),
+    ],
 )
 async def get_me(
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -52,7 +58,10 @@ async def get_me(
     "/me",
     response_model=UserProfileResponse,
     summary="Update authenticated user profile",
-    dependencies=[Depends(rate_limit_dependency("auth"))],
+    dependencies=[
+        Depends(rate_limit_dependency("auth")),
+        Depends(user_rate_limit_dependency("auth")),
+    ],
 )
 async def update_me(
     payload: UserProfileUpdate,

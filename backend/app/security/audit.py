@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.entities import AuditLog
+from app.security.client_ip import extract_client_ip
 
 
 async def record_audit_event(
@@ -20,28 +21,33 @@ async def record_audit_event(
     request: Request | None = None,
     metadata: dict[str, Any] | None = None,
     trust_proxy_headers: bool | None = None,
+    trusted_proxy_cidrs: str | None = None,
 ) -> None:
     """Persist a non-sensitive audit log record for security traceability.
 
     Only consults `X-Forwarded-For` when proxy header trust is explicitly enabled
-    (`TRUST_PROXY_HEADERS=true`). When enabled, the deployment reverse proxy MUST
-    strip or overwrite untrusted incoming forwarding headers.
+    (`TRUST_PROXY_HEADERS=true`) AND the immediate peer matches `TRUSTED_PROXY_CIDRS`.
     """
     ip_address = None
     if request is not None:
+        settings = get_settings() if (trust_proxy_headers is None or trusted_proxy_cidrs is None) else None
         trust_proxy = (
-            get_settings().trust_proxy_headers
-            if trust_proxy_headers is None
-            else trust_proxy_headers
+            settings.trust_proxy_headers
+            if trust_proxy_headers is None and settings is not None
+            else bool(trust_proxy_headers)
         )
-        if trust_proxy:
-            forwarded = request.headers.get("X-Forwarded-For")
-            if forwarded:
-                first_ip = forwarded.split(",")[0].strip()[:64]
-                if first_ip:
-                    ip_address = first_ip
-        if ip_address is None and request.client and request.client.host:
-            ip_address = request.client.host[:64]
+        cidrs = (
+            settings.trusted_proxy_cidrs
+            if trusted_proxy_cidrs is None and settings is not None
+            else (trusted_proxy_cidrs or "")
+        )
+        resolved = extract_client_ip(
+            request,
+            trust_proxy_headers=trust_proxy,
+            trusted_proxy_cidrs=cidrs,
+        )
+        if resolved != "unknown":
+            ip_address = resolved[:64]
 
     entry = AuditLog(
         user_id=user_id,

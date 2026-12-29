@@ -3,9 +3,12 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.security.client_ip import parse_trusted_proxy_cidrs
 
 _BACKEND_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -47,8 +50,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     rate_limit_per_minute: int = Field(default=60, ge=1, le=10000)
     auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
+    expensive_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
     agriculture_rate_limit_per_minute: int = Field(default=10, ge=1, le=1000)
     trust_proxy_headers: bool = False
+    trusted_proxy_cidrs: str = ""
     # Optional shared Redis/Upstash REST credentials for multi-worker distributed rate limiting.
     redis_rest_url: SecretStr = SecretStr("")
     redis_rest_token: SecretStr = SecretStr("")
@@ -109,6 +114,47 @@ class Settings(BaseSettings):
         if upper not in allowed:
             raise ValueError(f"LOG_LEVEL must be one of {sorted(allowed)}")
         return upper
+
+    @field_validator("trusted_proxy_cidrs")
+    @classmethod
+    def validate_trusted_proxy_cidrs(cls, value: str) -> str:
+        parse_trusted_proxy_cidrs(value)
+        return value.strip()
+
+    def validate_production_security(self) -> None:
+        """Fail fast on insecure or incomplete production security configuration."""
+        if not self.is_production:
+            return
+        if any(origin == "*" for origin in self.cors_origin_list):
+            raise ValueError(
+                "Wildcard '*' CORS origin is not allowed when ENVIRONMENT=production."
+            )
+        raw_url = self.supabase_url.strip()
+        if not raw_url:
+            raise ValueError(
+                "SUPABASE_URL must be configured with a valid HTTPS URL when ENVIRONMENT=production."
+            )
+        if any(ch.isspace() for ch in raw_url):
+            raise ValueError(
+                "SUPABASE_URL must not contain whitespace when ENVIRONMENT=production."
+            )
+        parsed = urlparse(raw_url)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path not in {"", "/"}
+        ):
+            raise ValueError(
+                "SUPABASE_URL must be a valid HTTPS origin without credentials, query, fragment, or path when ENVIRONMENT=production."
+            )
+        if not self.supabase_auth_configured:
+            raise ValueError(
+                "Supabase authentication verification must be configured when ENVIRONMENT=production."
+            )
 
     @property
     def cors_origin_list(self) -> list[str]:

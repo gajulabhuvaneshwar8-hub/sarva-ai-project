@@ -9,7 +9,10 @@ from app.schemas.study import (
     StudyGenerateResponse,
     StudyStatusResponse,
 )
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import AuthenticatedUser, get_current_user
 from app.services.ai.orchestrator import AIOrchestrator
 from app.services.ai.providers import (
@@ -45,7 +48,11 @@ async def study_status(settings: Settings = Depends(get_settings)) -> StudyStatu
     )
 
 
-@router.post("/generate", response_model=StudyGenerateResponse)
+@router.post(
+    "/generate",
+    response_model=StudyGenerateResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
 async def study_generate(
     payload: StudyGenerateRequest,
     _auth_user: AuthenticatedUser = Depends(get_current_user),

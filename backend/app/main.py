@@ -50,11 +50,8 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
 def create_app() -> FastAPI:
     """Build and configure the SarvaAI FastAPI application."""
     settings = get_settings()
+    settings.validate_production_security()
     cors_origins = settings.cors_origin_list
-    if settings.is_production and any(origin == "*" for origin in cors_origins):
-        raise ValueError(
-            "Wildcard '*' CORS origin is not allowed when ENVIRONMENT=production."
-        )
 
     docs_paths = (
         set()

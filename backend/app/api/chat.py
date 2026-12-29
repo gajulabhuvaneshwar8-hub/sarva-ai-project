@@ -17,7 +17,10 @@ from app.database import get_db
 from app.models.entities import Conversation, Message
 from app.schemas.chat import ChatRequest, ChatResponse, ChatStatusResponse
 from app.schemas.workspace import MessageResponse
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import (
     AuthenticatedUser,
     ensure_user_profile,
@@ -125,7 +128,10 @@ async def chat_status(settings: Settings = Depends(get_settings)) -> ChatStatusR
     "",
     response_model=ChatResponse,
     summary="Send a chat message and receive a structured bilingual AI response",
-    dependencies=[Depends(rate_limit_dependency("api"))],
+    dependencies=[
+        Depends(rate_limit_dependency("api")),
+        Depends(user_rate_limit_dependency("expensive")),
+    ],
 )
 async def send_chat(
     payload: ChatRequest,
@@ -225,7 +231,10 @@ def _sse_event(event: str, data: dict) -> str:
 @router.post(
     "/stream",
     summary="Stream a bilingual AI chat response over Server-Sent Events (SSE)",
-    dependencies=[Depends(rate_limit_dependency("api"))],
+    dependencies=[
+        Depends(rate_limit_dependency("api")),
+        Depends(user_rate_limit_dependency("expensive")),
+    ],
 )
 async def stream_chat(
     payload: ChatRequest,

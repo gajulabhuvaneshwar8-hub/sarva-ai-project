@@ -10,7 +10,10 @@ from app.schemas.code import (
     CodeValidateRequest,
     CodeValidateResponse,
 )
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import AuthenticatedUser, get_current_user
 from app.services.code_sandbox.client import (
     MAX_CODE_BYTES,
@@ -40,7 +43,11 @@ async def code_status(settings: Settings = Depends(get_settings)) -> CodeStatusR
     return CodeStatusResponse(**get_sandbox_status(settings))
 
 
-@router.post("/validate", response_model=CodeValidateResponse)
+@router.post(
+    "/validate",
+    response_model=CodeValidateResponse,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def code_validate(
     payload: CodeValidateRequest,
     _auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -56,7 +63,11 @@ async def code_validate(
     )
 
 
-@router.post("/execute", response_model=CodeExecuteResponse)
+@router.post(
+    "/execute",
+    response_model=CodeExecuteResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
 async def code_execute(
     payload: CodeExecuteRequest,
     _request: Request,

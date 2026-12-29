@@ -95,6 +95,7 @@ class SupabaseJWTVerifier:
                 }
                 if expected_issuer:
                     decode_kwargs["issuer"] = expected_issuer
+                    decode_kwargs["options"] = {"require": ["exp", "sub", "iss"]}
                 claims = jwt.decode(
                     token,
                     signing_key.key,
@@ -136,20 +137,21 @@ class SupabaseJWTVerifier:
         )
 
 
-_verifier_cache: tuple[str, str, str, SupabaseJWTVerifier] | None = None
+_verifier_cache: tuple[str, str, str, str, SupabaseJWTVerifier] | None = None
 
 
 def get_jwt_verifier(settings: Settings = Depends(get_settings)) -> SupabaseJWTVerifier:
     """Return a cached SupabaseJWTVerifier matching current settings."""
     global _verifier_cache
     cache_key = (
+        settings.supabase_url.strip().rstrip("/"),
         settings.resolved_jwks_url,
         settings.supabase_jwt_secret.get_secret_value(),
         settings.supabase_jwt_audience,
     )
-    if _verifier_cache is None or _verifier_cache[:3] != cache_key:
+    if _verifier_cache is None or _verifier_cache[:4] != cache_key:
         _verifier_cache = (*cache_key, SupabaseJWTVerifier(settings))
-    return _verifier_cache[3]
+    return _verifier_cache[4]
 
 
 async def get_current_user(

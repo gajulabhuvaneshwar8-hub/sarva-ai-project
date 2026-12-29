@@ -20,7 +20,10 @@ from app.schemas.analytics import (
     DatasetItemResponse,
 )
 from app.security.audit import record_audit_event
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import (
     AuthenticatedUser,
     ensure_user_profile,
@@ -120,6 +123,7 @@ async def analytics_status(
     "/datasets/upload",
     response_model=DatasetAnalysisResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
 )
 async def upload_and_analyze_dataset(
     file: UploadFile = File(...),
@@ -188,7 +192,11 @@ async def upload_and_analyze_dataset(
     return DatasetAnalysisResponse(dataset=_to_item(doc), **analysis)
 
 
-@router.get("/datasets", response_model=list[DatasetItemResponse])
+@router.get(
+    "/datasets",
+    response_model=list[DatasetItemResponse],
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def list_datasets(
     auth_user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -205,7 +213,11 @@ async def list_datasets(
     return [_to_item(doc) for doc in result.scalars().all()]
 
 
-@router.get("/datasets/{dataset_id}/analyze", response_model=DatasetAnalysisResponse)
+@router.get(
+    "/datasets/{dataset_id}/analyze",
+    response_model=DatasetAnalysisResponse,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def get_dataset_analysis(
     dataset_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -225,7 +237,11 @@ async def get_dataset_analysis(
     return DatasetAnalysisResponse(dataset=_to_item(doc), **analysis)
 
 
-@router.post("/datasets/{dataset_id}/chart", response_model=ChartDataResponse)
+@router.post(
+    "/datasets/{dataset_id}/chart",
+    response_model=ChartDataResponse,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def get_dataset_chart(
     dataset_id: UUID,
     payload: ChartDataRequest,
@@ -253,7 +269,11 @@ async def get_dataset_chart(
     return ChartDataResponse(**chart)
 
 
-@router.post("/datasets/{dataset_id}/insights", response_model=DatasetInsightsResponse)
+@router.post(
+    "/datasets/{dataset_id}/insights",
+    response_model=DatasetInsightsResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
 async def get_dataset_insights(
     dataset_id: UUID,
     payload: DatasetInsightsRequest,
@@ -300,6 +320,7 @@ async def get_dataset_insights(
     "/datasets/{dataset_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
 )
 async def delete_dataset(
     dataset_id: UUID,

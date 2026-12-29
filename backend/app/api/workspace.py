@@ -21,7 +21,10 @@ from app.schemas.workspace import (
     SavedAnswerResponse,
 )
 from app.security.audit import record_audit_event
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import (
     AuthenticatedUser,
     ensure_user_profile,
@@ -30,7 +33,10 @@ from app.security.supabase_auth import (
 
 router = APIRouter(
     tags=["Workspace"],
-    dependencies=[Depends(rate_limit_dependency("api"))],
+    dependencies=[
+        Depends(rate_limit_dependency("api")),
+        Depends(user_rate_limit_dependency("api")),
+    ],
 )
 
 

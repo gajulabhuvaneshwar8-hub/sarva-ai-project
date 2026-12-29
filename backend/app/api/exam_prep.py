@@ -43,7 +43,10 @@ from app.schemas.exam_prep import (
     ProgressUnitItem,
     QuestionCompleteRequest,
 )
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import AuthenticatedUser, ensure_user_profile, get_current_user
 from app.services.ai.providers import (
     ProviderNotConfiguredError,
@@ -347,7 +350,7 @@ async def exam_prep_status(settings: Settings = Depends(get_settings)) -> ExamPr
     )
 
 
-@router.post("/materials", response_model=ExamMaterialDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/materials", response_model=ExamMaterialDetailResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(user_rate_limit_dependency("expensive"))])
 async def upload_exam_material(
     file: UploadFile = File(...),
     degree: str = Form("BTech"),
@@ -438,7 +441,7 @@ async def upload_exam_material(
     return ExamMaterialDetailResponse(**_material_to_resp(mat, indexed).model_dump(), topics=topics)
 
 
-@router.get("/materials", response_model=list[ExamMaterialResponse])
+@router.get("/materials", response_model=list[ExamMaterialResponse], dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def list_exam_materials(
     auth_user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -462,7 +465,7 @@ async def list_exam_materials(
     return [_material_to_resp(m, counts.get(m.document_id, 0)) for m in mats]
 
 
-@router.get("/materials/{material_id}", response_model=ExamMaterialDetailResponse)
+@router.get("/materials/{material_id}", response_model=ExamMaterialDetailResponse, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def get_exam_material_detail(
     material_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -496,7 +499,7 @@ async def get_exam_material_detail(
     return ExamMaterialDetailResponse(**_material_to_resp(mat, indexed).model_dump(), topics=topics)
 
 
-@router.post("/materials/{material_id}/analyze", response_model=ExamMaterialDetailResponse)
+@router.post("/materials/{material_id}/analyze", response_model=ExamMaterialDetailResponse, dependencies=[Depends(user_rate_limit_dependency("expensive"))])
 async def reanalyze_exam_material(
     material_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -528,7 +531,7 @@ async def reanalyze_exam_material(
     return ExamMaterialDetailResponse(**_material_to_resp(mat, indexed).model_dump(), topics=topics)
 
 
-@router.patch("/materials/{material_id}/topics", response_model=list[ExamTopicItem])
+@router.patch("/materials/{material_id}/topics", response_model=list[ExamTopicItem], dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def update_material_topics(
     material_id: UUID,
     payload: ExamTopicsUpdateRequest,
@@ -571,7 +574,7 @@ async def update_material_topics(
     ]
 
 
-@router.delete("/materials/{material_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+@router.delete("/materials/{material_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def delete_exam_material(
     material_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -625,7 +628,7 @@ async def _load_unit_context(
     return context_text, valid_pages, unit_title
 
 
-@router.post("/questions/generate", response_model=ExamQuestionBankDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/questions/generate", response_model=ExamQuestionBankDetailResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(user_rate_limit_dependency("expensive"))])
 async def generate_questions_endpoint(
     payload: GenerateQuestionsRequest,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -753,7 +756,7 @@ async def generate_questions_endpoint(
     )
 
 
-@router.get("/question-banks", response_model=list[ExamQuestionBankSummaryResponse])
+@router.get("/question-banks", response_model=list[ExamQuestionBankSummaryResponse], dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def list_question_banks(
     material_id: UUID | None = None,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -793,7 +796,7 @@ async def list_question_banks(
     ]
 
 
-@router.get("/question-banks/{bank_id}", response_model=ExamQuestionBankDetailResponse)
+@router.get("/question-banks/{bank_id}", response_model=ExamQuestionBankDetailResponse, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def get_question_bank(
     bank_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -834,7 +837,7 @@ async def get_question_bank(
     )
 
 
-@router.post("/question-banks/{bank_id}/regenerate", response_model=ExamQuestionBankDetailResponse)
+@router.post("/question-banks/{bank_id}/regenerate", response_model=ExamQuestionBankDetailResponse, dependencies=[Depends(user_rate_limit_dependency("expensive"))])
 async def regenerate_question_bank(
     bank_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -934,7 +937,7 @@ async def regenerate_question_bank(
     )
 
 
-@router.get("/question-banks/{bank_id}/export/pdf")
+@router.get("/question-banks/{bank_id}/export/pdf", dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def export_question_bank_pdf(
     bank_id: UUID,
     include_answers: bool = True,
@@ -958,7 +961,7 @@ async def export_question_bank_pdf(
     )
 
 
-@router.patch("/questions/{question_id}/complete", response_model=ExamQuestionResponse)
+@router.patch("/questions/{question_id}/complete", response_model=ExamQuestionResponse, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def toggle_question_complete(
     question_id: UUID,
     payload: QuestionCompleteRequest,
@@ -980,7 +983,7 @@ async def toggle_question_complete(
     return _question_to_resp(q)
 
 
-@router.get("/bookmarks", response_model=list[BookmarkItemResponse])
+@router.get("/bookmarks", response_model=list[BookmarkItemResponse], dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def list_bookmarks(
     auth_user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -1003,7 +1006,7 @@ async def list_bookmarks(
     ]
 
 
-@router.post("/bookmarks", response_model=BookmarkItemResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/bookmarks", response_model=BookmarkItemResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def create_bookmark(
     payload: BookmarkCreateRequest,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -1037,7 +1040,7 @@ async def create_bookmark(
     )
 
 
-@router.delete("/bookmarks/{bookmark_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+@router.delete("/bookmarks/{bookmark_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def delete_bookmark(
     bookmark_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -1056,7 +1059,7 @@ async def delete_bookmark(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/mock-tests/generate", response_model=MockTestResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/mock-tests/generate", response_model=MockTestResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(user_rate_limit_dependency("expensive"))])
 async def generate_mock_test_endpoint(
     payload: MockTestGenerateRequest,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -1288,7 +1291,7 @@ async def generate_mock_test_endpoint(
     )
 
 
-@router.get("/mock-tests", response_model=list[MockTestResponse])
+@router.get("/mock-tests", response_model=list[MockTestResponse], dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def list_mock_tests(
     auth_user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -1316,7 +1319,7 @@ async def list_mock_tests(
     ]
 
 
-@router.get("/mock-tests/{test_id}/export/pdf")
+@router.get("/mock-tests/{test_id}/export/pdf", dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def export_mock_test_pdf(
     test_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -1344,7 +1347,7 @@ async def export_mock_test_pdf(
     )
 
 
-@router.post("/mock-tests/{test_id}/submit", response_model=MockTestAttemptResponse)
+@router.post("/mock-tests/{test_id}/submit", response_model=MockTestAttemptResponse, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def submit_mock_test(
     test_id: UUID,
     payload: MockTestSubmitRequest,
@@ -1405,7 +1408,7 @@ async def submit_mock_test(
     )
 
 
-@router.get("/attempts/{attempt_id}/export/pdf")
+@router.get("/attempts/{attempt_id}/export/pdf", dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def export_attempt_pdf(
     attempt_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -1439,7 +1442,7 @@ async def export_attempt_pdf(
     )
 
 
-@router.get("/progress", response_model=ExamProgressSummaryResponse)
+@router.get("/progress", response_model=ExamProgressSummaryResponse, dependencies=[Depends(user_rate_limit_dependency("api"))])
 async def get_exam_progress(
     auth_user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

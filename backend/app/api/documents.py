@@ -25,7 +25,10 @@ from app.schemas.documents import (
     RelationshipStatResponse,
 )
 from app.security.audit import record_audit_event
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
 from app.security.supabase_auth import (
     AuthenticatedUser,
     ensure_user_profile,
@@ -364,6 +367,7 @@ async def documents_status(
     "/upload",
     response_model=DocumentItemResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
 )
 async def upload_document(
     request: Request,
@@ -440,7 +444,11 @@ async def upload_document(
     return _to_item(doc, chunk_count=chunk_count)
 
 
-@router.get("", response_model=list[DocumentItemResponse])
+@router.get(
+    "",
+    response_model=list[DocumentItemResponse],
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def list_documents(
     auth_user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -460,7 +468,11 @@ async def list_documents(
     return [_to_item(doc, chunk_count=counts.get(doc.id, 0)) for doc in docs]
 
 
-@router.get("/{document_id}", response_model=DocumentDetailResponse)
+@router.get(
+    "/{document_id}",
+    response_model=DocumentDetailResponse,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def get_document_detail(
     document_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -491,7 +503,11 @@ async def get_document_detail(
     return DocumentDetailResponse(**item.model_dump(), preview_chunks=previews)
 
 
-@router.post("/{document_id}/reprocess", response_model=DocumentItemResponse)
+@router.post(
+    "/{document_id}/reprocess",
+    response_model=DocumentItemResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
 async def reprocess_document(
     document_id: UUID,
     auth_user: AuthenticatedUser = Depends(get_current_user),
@@ -523,6 +539,7 @@ async def reprocess_document(
     "/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
 )
 async def delete_document(
     document_id: UUID,
@@ -550,7 +567,11 @@ async def delete_document(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/chat", response_model=DocumentChatResponse)
+@router.post(
+    "/chat",
+    response_model=DocumentChatResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
 async def chat_with_documents(
     payload: DocumentChatRequest,
     auth_user: AuthenticatedUser = Depends(get_current_user),

@@ -23,12 +23,13 @@ from collections import deque
 import logging
 import threading
 import time
-from typing import Callable
+from typing import Callable, Literal
 
 from fastapi import Depends, HTTPException, Request, status
 import httpx
 
 from app.config import Settings, get_settings
+from app.security.client_ip import extract_client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +281,7 @@ class UpstashRestRateLimiter:
 
 _global_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60)
 _auth_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
+_expensive_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
 _agriculture_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
 
 
@@ -355,24 +357,35 @@ def get_rate_limit_status(settings: Settings) -> dict:
     }
 
 
-def _client_key(request: Request, scope: str, *, trust_proxy_headers: bool = False) -> str:
+def _client_key(
+    request: Request,
+    scope: str,
+    *,
+    trust_proxy_headers: bool = False,
+    trusted_proxy_cidrs: str = "",
+    key_mode: Literal["auto", "ip", "user"] = "auto",
+) -> str:
     """Derive a stable rate-limit key without blindly trusting spoofable proxy headers."""
     user_id = getattr(request.state, "user_id", None)
-    if user_id:
+    if key_mode == "user":
+        if not user_id:
+            raise RuntimeError("User-scoped rate limiting requires an authenticated user_id.")
         return f"{scope}:user:{user_id}"
-    if trust_proxy_headers:
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            ip = forwarded.split(",")[0].strip()
-            if ip:
-                return f"{scope}:ip:{ip}"
-    ip = request.client.host if request.client and request.client.host else "unknown"
+    if key_mode == "auto" and user_id:
+        return f"{scope}:user:{user_id}"
+    ip = extract_client_ip(
+        request,
+        trust_proxy_headers=trust_proxy_headers,
+        trusted_proxy_cidrs=trusted_proxy_cidrs,
+    )
     return f"{scope}:ip:{ip}"
 
 
 def _resolve_limiter_and_limit(scope: str, settings: Settings) -> tuple[SlidingWindowRateLimiter, int]:
     if scope == "auth":
         return _auth_limiter, settings.auth_rate_limit_per_minute
+    if scope == "expensive":
+        return _expensive_limiter, settings.expensive_rate_limit_per_minute
     if scope == "agriculture":
         return _agriculture_limiter, settings.agriculture_rate_limit_per_minute
     return _global_limiter, settings.rate_limit_per_minute
@@ -426,14 +439,39 @@ def _raise_if_blocked(allowed: bool, retry_after: int, *, scope: str) -> None:
         )
 
 
-def enforce_rate_limit(request: Request, settings: Settings, scope: str = "api") -> None:
+def _mark_user_scope_checked(request: Request, scope: str) -> bool:
+    """Record a user-level scope check on this request; returns False if already checked.
+
+    Only ever called for `key_mode == "user"`. Never suppresses IP-level checks.
+    """
+    checked: set[str] | None = getattr(request.state, "_user_rl_checked", None)
+    if checked is None:
+        checked = set()
+        request.state._user_rl_checked = checked
+    if scope in checked:
+        return False
+    checked.add(scope)
+    return True
+
+
+def enforce_rate_limit(
+    request: Request,
+    settings: Settings,
+    scope: str = "api",
+    *,
+    key_mode: Literal["auto", "ip", "user"] = "auto",
+) -> None:
     """Enforce scoped rate limit synchronously via Redis fixed-window, else fail closed (prod) or local fallback."""
     limiter, limit = _resolve_limiter_and_limit(scope, settings)
     key = _client_key(
         request,
         scope,
         trust_proxy_headers=settings.trust_proxy_headers,
+        trusted_proxy_cidrs=settings.trusted_proxy_cidrs,
+        key_mode=key_mode,
     )
+    if key_mode == "user" and not _mark_user_scope_checked(request, scope):
+        return
 
     rest_url = settings.redis_rest_url.get_secret_value().strip()
     rest_token = settings.redis_rest_token.get_secret_value().strip()
@@ -464,6 +502,7 @@ async def async_enforce_rate_limit(
     settings: Settings,
     scope: str = "api",
     *,
+    key_mode: Literal["auto", "ip", "user"] = "auto",
     async_client: httpx.AsyncClient | None = None,
 ) -> None:
     """Enforce scoped rate limit asynchronously via pooled Redis client, else fail closed (prod) or local fallback."""
@@ -472,7 +511,11 @@ async def async_enforce_rate_limit(
         request,
         scope,
         trust_proxy_headers=settings.trust_proxy_headers,
+        trusted_proxy_cidrs=settings.trusted_proxy_cidrs,
+        key_mode=key_mode,
     )
+    if key_mode == "user" and not _mark_user_scope_checked(request, scope):
+        return
 
     rest_url = settings.redis_rest_url.get_secret_value().strip()
     rest_token = settings.redis_rest_token.get_secret_value().strip()
@@ -500,12 +543,31 @@ async def async_enforce_rate_limit(
 
 
 def rate_limit_dependency(scope: str = "api") -> Callable:
-    """Return a FastAPI dependency enforcing configured per-minute rate limits."""
+    """Return a pre-auth FastAPI dependency enforcing IP-scoped per-minute rate limits."""
 
     async def _enforce(
         request: Request,
         settings: Settings = Depends(get_settings),
     ) -> None:
-        await async_enforce_rate_limit(request, settings, scope=scope)
+        await async_enforce_rate_limit(request, settings, scope=scope, key_mode="ip")
 
     return _enforce
+
+
+def user_rate_limit_dependency(scope: str = "api") -> Callable:
+    """Return a post-auth FastAPI dependency enforcing user-scoped per-minute rate limits.
+
+    Runs strictly after `get_current_user` (which FastAPI caches per request so JWT
+    verification executes once). Deduplicates identical user-level scopes within a
+    single request without ever suppressing IP-level checks.
+    """
+    from app.security.supabase_auth import AuthenticatedUser, get_current_user
+
+    async def _enforce_user(
+        request: Request,
+        _auth_user: AuthenticatedUser = Depends(get_current_user),
+        settings: Settings = Depends(get_settings),
+    ) -> None:
+        await async_enforce_rate_limit(request, settings, scope=scope, key_mode="user")
+
+    return _enforce_user

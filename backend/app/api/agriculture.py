@@ -12,7 +12,10 @@ from app.schemas.agriculture import (
     AgricultureStatusResponse,
 )
 from app.schemas.weather import CoordinatesResponse, CurrentWeatherResponse
-from app.security.rate_limit import async_enforce_rate_limit, rate_limit_dependency
+from app.security.rate_limit import (
+    async_enforce_rate_limit,
+    rate_limit_dependency,
+)
 from app.security.supabase_auth import AuthenticatedUser, get_current_user
 from app.services.agriculture.service import ask_agriculture
 from app.services.ai.providers import (
@@ -66,7 +69,7 @@ async def agriculture_ask(
     settings: Settings = Depends(get_settings),
 ) -> AgricultureAskResponse:
     # Enforce dedicated per-user agriculture rate limit strictly AFTER JWT auth sets user_id.
-    await async_enforce_rate_limit(request, settings, scope="agriculture")
+    await async_enforce_rate_limit(request, settings, scope="agriculture", key_mode="user")
 
     question = payload.question.strip()
     if len(question) < 3:
