@@ -12,6 +12,7 @@ import {
   Thermometer,
   Wind,
 } from "lucide-react";
+import { useAuth } from "../contexts/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { fetchCurrentWeather, fetchWeatherForecast, fetchWeatherStatus } from "../services/api";
 import type {
@@ -67,6 +68,7 @@ function formatDayLabel(dateStr: string): string {
 
 export default function Weather() {
   useDocumentTitle("Weather");
+  const { accessToken } = useAuth();
   const [city, setCity] = useState("");
   const [lastCity, setLastCity] = useState("");
   const [units, setUnits] = useState<"metric" | "imperial">("metric");
@@ -89,12 +91,18 @@ export default function Weather() {
   const loadWeather = async (targetCity: string, targetUnits: "metric" | "imperial") => {
     const trimmed = targetCity.trim();
     if (trimmed.length < 2) return;
+    if (!accessToken) {
+      setCurrent(null);
+      setForecast(null);
+      setError("Your session has expired. Please sign in again.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const [curData, fcData] = await Promise.all([
-        fetchCurrentWeather(trimmed, targetUnits),
-        fetchWeatherForecast(trimmed, targetUnits),
+        fetchCurrentWeather(trimmed, targetUnits, accessToken),
+        fetchWeatherForecast(trimmed, targetUnits, accessToken),
       ]);
       setCurrent(curData);
       setForecast(fcData);

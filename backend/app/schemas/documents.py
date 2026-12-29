@@ -17,10 +17,10 @@ class DocumentStatusConfigResponse(BaseModel):
     embedding_dimensions: int
     supported_extensions: list[str]
     max_upload_size_mb: int
-    chunk_size: int
-    chunk_overlap: int
-    top_k: int
-    min_similarity: float
+    chunk_size: int | None
+    chunk_overlap: int | None
+    top_k: int | None
+    min_similarity: float | None
     missing_env_vars: list[str]
 
 

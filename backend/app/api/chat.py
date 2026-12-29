@@ -121,7 +121,10 @@ async def _load_or_create_conversation(
 )
 async def chat_status(settings: Settings = Depends(get_settings)) -> ChatStatusResponse:
     """Return active AI provider metadata and missing env var names without secrets."""
-    return ChatStatusResponse(**get_ai_status(settings))
+    data = get_ai_status(settings)
+    if settings.is_production:
+        data = {**data, "missing_env_vars": []}
+    return ChatStatusResponse(**data)
 
 
 @router.post(

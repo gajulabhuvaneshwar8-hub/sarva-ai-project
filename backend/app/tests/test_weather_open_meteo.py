@@ -1,8 +1,11 @@
 """Unit and API tests for the Open-Meteo weather provider (no API key required)."""
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
 from httpx import AsyncClient
 
@@ -21,14 +24,34 @@ from app.services.weather.providers import (
 )
 
 
+_TEST_JWT_SECRET = "open-meteo-test-secret-key-at-least-32-bytes!!"
+
+
 def _default_open_meteo_settings(**overrides) -> Settings:
     defaults = {
         "environment": "test",
         "weather_api_key": "",
         "weather_units": "metric",
+        "supabase_url": "https://example-project.supabase.co",
+        "supabase_jwt_secret": _TEST_JWT_SECRET,
+        "supabase_jwt_audience": "authenticated",
     }
     defaults.update(overrides)
     return Settings(**defaults)
+
+
+def _auth_headers() -> dict[str, str]:
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "aud": "authenticated",
+            "iss": "https://example-project.supabase.co/auth/v1",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+        },
+        _TEST_JWT_SECRET,
+        algorithm="HS256",
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 _GEOCODING_OK = {
@@ -302,8 +325,15 @@ async def test_weather_endpoints_with_open_meteo_default(async_client: AsyncClie
         return await real_get(self, url, params=params, **kwargs)
 
     with patch("httpx.AsyncClient.get", new=fake_get):
-        cur_resp = await async_client.get("/api/v1/weather/current?city=Hyderabad&units=metric")
-        fc_resp = await async_client.get("/api/v1/weather/forecast?city=Hyderabad&units=imperial")
+        headers = _auth_headers()
+        cur_resp = await async_client.get(
+            "/api/v1/weather/current?city=Hyderabad&units=metric",
+            headers=headers,
+        )
+        fc_resp = await async_client.get(
+            "/api/v1/weather/forecast?city=Hyderabad&units=imperial",
+            headers=headers,
+        )
 
     assert cur_resp.status_code == 200
     cur_data = cur_resp.json()

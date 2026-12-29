@@ -267,21 +267,18 @@ async def _get_json_with_retry(
             raise WeatherCityNotFoundError(f"Requested location was not found by {provider_label}.")
         if response.status_code in {401, 403}:
             logger.warning("%s returned HTTP %s", provider_label, response.status_code)
-            raise WeatherRequestError(
-                f"Request rejected by {provider_label} (HTTP {response.status_code})."
-            )
+            raise WeatherRequestError("Weather service rejected the upstream request.")
         if response.status_code == 429:
+            logger.warning("%s returned HTTP 429 rate limit", provider_label)
             raise WeatherRequestError(
-                f"{provider_label} rate limit exceeded. Please try again later."
+                "Weather service is temporarily rate-limited. Please try again later."
             )
         if response.status_code in _RETRYABLE_STATUS and attempt < max_retries:
             await asyncio.sleep(0.4 * (attempt + 1))
             continue
         if response.status_code >= 400:
             logger.warning("%s returned HTTP %s", provider_label, response.status_code)
-            raise WeatherRequestError(
-                f"{provider_label} returned an error (HTTP {response.status_code})."
-            )
+            raise WeatherRequestError("Weather service returned an upstream error.")
 
         try:
             data = response.json()
@@ -584,9 +581,7 @@ class OpenWeatherMapProvider(WeatherProvider):
 
     async def _fetch_json(self, path: str, city: str, units: str) -> dict[str, Any]:
         if not self.is_configured():
-            raise WeatherNotConfiguredError(
-                "WEATHER_API_KEY is not configured for OpenWeatherMap."
-            )
+            raise WeatherNotConfiguredError("Weather service is not configured.")
 
         safe_units = normalize_units(units)
         url = f"{self._BASE_URL}/{path}"
@@ -696,10 +691,7 @@ def build_weather_provider(settings: Settings) -> WeatherProvider:
         return OpenMeteoProvider()
     if provider == "openweathermap":
         return OpenWeatherMapProvider(api_key=settings.weather_api_key.get_secret_value())
-    raise WeatherNotConfiguredError(
-        f"Weather provider '{settings.weather_provider}' is not supported. "
-        "Use WEATHER_PROVIDER=open-meteo or WEATHER_PROVIDER=openweathermap."
-    )
+    raise WeatherNotConfiguredError("Configured weather provider is not supported.")
 
 
 def get_weather_status(settings: Settings) -> dict:

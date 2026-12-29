@@ -1,5 +1,6 @@
 """Live Weather API endpoints (/api/v1/weather)."""
 
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -13,7 +14,11 @@ from app.schemas.weather import (
     WeatherForecastResponse,
     WeatherStatusResponse,
 )
-from app.security.rate_limit import rate_limit_dependency
+from app.security.rate_limit import (
+    rate_limit_dependency,
+    user_rate_limit_dependency,
+)
+from app.security.supabase_auth import AuthenticatedUser, get_current_user
 from app.services.weather.providers import (
     WeatherCityNotFoundError,
     WeatherNotConfiguredError,
@@ -23,6 +28,8 @@ from app.services.weather.providers import (
     build_weather_provider,
     get_weather_status,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/weather",
@@ -35,28 +42,36 @@ def get_weather_provider(settings: Settings = Depends(get_settings)) -> WeatherP
     try:
         return build_weather_provider(settings)
     except WeatherNotConfiguredError as exc:
+        logger.warning("Weather provider misconfigured: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail="Weather service is not configured.",
         ) from exc
 
 
 @router.get("/status", response_model=WeatherStatusResponse)
 async def weather_status(settings: Settings = Depends(get_settings)) -> WeatherStatusResponse:
     """Return non-sensitive weather provider configuration flags."""
-    return WeatherStatusResponse(**get_weather_status(settings))
+    data = get_weather_status(settings)
+    if settings.is_production:
+        data = {**data, "missing_env_vars": []}
+    return WeatherStatusResponse(**data)
 
 
 def _unconfigured_detail(provider: WeatherProvider) -> str:
-    if provider.provider_name == "openweathermap":
-        return "WEATHER_API_KEY is not configured for OpenWeatherMap in backend/.env."
-    return f"Weather provider '{provider.provider_name}' is not configured in backend/.env."
+    logger.warning("Weather provider '%s' is not configured.", provider.provider_name)
+    return "Weather service is not configured."
 
 
-@router.get("/current", response_model=CurrentWeatherResponse)
+@router.get(
+    "/current",
+    response_model=CurrentWeatherResponse,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def weather_current(
     city: str = Query(..., min_length=2, max_length=100, description="City or district name"),
     units: Literal["metric", "imperial"] | None = Query(default=None),
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: WeatherProvider = Depends(get_weather_provider),
 ) -> CurrentWeatherResponse:
@@ -81,19 +96,22 @@ async def weather_current(
             detail=str(exc),
         ) from exc
     except WeatherNotConfiguredError as exc:
+        logger.warning("Weather provider not configured during current lookup: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail="Weather service is not configured.",
         ) from exc
     except WeatherTimeoutError as exc:
+        logger.warning("Weather current lookup timed out: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=str(exc),
+            detail="Weather service timed out. Please try again shortly.",
         ) from exc
     except WeatherRequestError as exc:
+        logger.warning("Weather current lookup failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
+            detail="Unable to retrieve live weather data right now.",
         ) from exc
 
     return CurrentWeatherResponse(
@@ -119,10 +137,15 @@ async def weather_current(
     )
 
 
-@router.get("/forecast", response_model=WeatherForecastResponse)
+@router.get(
+    "/forecast",
+    response_model=WeatherForecastResponse,
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
 async def weather_forecast(
     city: str = Query(..., min_length=2, max_length=100, description="City or district name"),
     units: Literal["metric", "imperial"] | None = Query(default=None),
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: WeatherProvider = Depends(get_weather_provider),
 ) -> WeatherForecastResponse:
@@ -147,19 +170,22 @@ async def weather_forecast(
             detail=str(exc),
         ) from exc
     except WeatherNotConfiguredError as exc:
+        logger.warning("Weather provider not configured during forecast lookup: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail="Weather service is not configured.",
         ) from exc
     except WeatherTimeoutError as exc:
+        logger.warning("Weather forecast lookup timed out: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=str(exc),
+            detail="Weather service timed out. Please try again shortly.",
         ) from exc
     except WeatherRequestError as exc:
+        logger.warning("Weather forecast lookup failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
+            detail="Unable to retrieve live weather forecast right now.",
         ) from exc
 
     return WeatherForecastResponse(

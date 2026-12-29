@@ -346,7 +346,7 @@ async def exam_prep_status(settings: Settings = Depends(get_settings)) -> ExamPr
         telugu_pdf_font_available=has_te_font,
         supported_extensions=list(_EXAM_ALLOWED_EXTENSIONS),
         max_upload_size_mb=settings.max_upload_size_mb,
-        missing_env_vars=missing,
+        missing_env_vars=[] if settings.is_production else missing,
     )
 
 

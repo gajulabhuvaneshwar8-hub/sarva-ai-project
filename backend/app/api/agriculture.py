@@ -55,9 +55,9 @@ async def agriculture_status(
         ai_configured=ai["configured"],
         research_configured=search["configured"],
         weather_configured=weather["configured"],
-        missing_env_vars=missing,
+        missing_env_vars=[] if settings.is_production else missing,
         search_provider=search["provider"],
-        search_diagnostic=search["diagnostic"],
+        search_diagnostic=None if settings.is_production else search["diagnostic"],
     )
 
 

@@ -185,6 +185,18 @@ class Settings(BaseSettings):
             weather_provider == "open-meteo"
             or (weather_provider == "openweathermap" and weather_key_present)
         )
+        raw_sandbox_url = self.sandbox_service_url.strip()
+        parsed_sandbox = urlparse(raw_sandbox_url) if raw_sandbox_url else None
+        sandbox_url_valid = bool(
+            parsed_sandbox
+            and parsed_sandbox.scheme in {"http", "https"}
+            and parsed_sandbox.hostname
+        )
+        sandbox_token_present = bool(self.sandbox_auth_token.get_secret_value().strip())
+        redis_configured = bool(
+            self.redis_rest_url.get_secret_value().strip()
+            and self.redis_rest_token.get_secret_value().strip()
+        )
         return {
             "secret_key": bool(self.secret_key.get_secret_value().strip()),
             "supabase_auth": bool(
@@ -199,7 +211,10 @@ class Settings(BaseSettings):
             "weather": weather_configured,
             "weather_api_key": weather_key_present,
             "search_api_key": bool(self.search_api_key.get_secret_value().strip()),
-            "sandbox_service_url": bool(self.sandbox_service_url.strip()),
+            "sandbox_service_url": sandbox_url_valid,
+            "sandbox_auth_token": sandbox_token_present,
+            "sandbox_configured": sandbox_url_valid and sandbox_token_present,
+            "redis_rate_limit": redis_configured,
         }
 
     def missing_credentials(self) -> list[str]:
@@ -212,6 +227,7 @@ class Settings(BaseSettings):
             "anthropic_api_key": "ANTHROPIC_API_KEY",
             "search_api_key": "SEARCH_API_KEY",
             "sandbox_service_url": "SANDBOX_SERVICE_URL",
+            "sandbox_auth_token": "SANDBOX_AUTH_TOKEN",
         }
         status = self.provider_status()
         missing = [env_name for key, env_name in labels.items() if not status.get(key, False)]
@@ -219,6 +235,12 @@ class Settings(BaseSettings):
             "weather_api_key", False
         ):
             missing.append("WEATHER_API_KEY")
+        if (
+            self.is_production
+            and self.rate_limit_fail_closed_in_production
+            and not status.get("redis_rate_limit", False)
+        ):
+            missing.append("REDIS_REST_URL / REDIS_REST_TOKEN")
         return missing
 
 

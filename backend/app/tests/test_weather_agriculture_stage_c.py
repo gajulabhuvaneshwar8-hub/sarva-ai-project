@@ -158,9 +158,10 @@ async def test_weather_status_and_missing_key_returns_503(async_client: AsyncCli
     assert status_resp.status_code == 200
     assert status_resp.json()["configured"] is False
 
-    cur = await async_client.get("/api/v1/weather/current?city=Hyderabad")
+    headers = {"Authorization": f"Bearer {_token()}"}
+    cur = await async_client.get("/api/v1/weather/current?city=Hyderabad", headers=headers)
     assert cur.status_code == 503
-    fc = await async_client.get("/api/v1/weather/forecast?city=Hyderabad")
+    fc = await async_client.get("/api/v1/weather/forecast?city=Hyderabad", headers=headers)
     assert fc.status_code == 503
 
 
@@ -234,13 +235,14 @@ async def test_weather_endpoint_maps_unknown_city_and_timeout(async_client: Asyn
     app.dependency_overrides[get_weather_provider] = lambda: _StubWeatherProvider(
         error=WeatherCityNotFoundError("Location not found.")
     )
-    r404 = await async_client.get("/api/v1/weather/current?city=UnknownPlace")
+    headers = {"Authorization": f"Bearer {_token()}"}
+    r404 = await async_client.get("/api/v1/weather/current?city=UnknownPlace", headers=headers)
     assert r404.status_code == 404
 
     app.dependency_overrides[get_weather_provider] = lambda: _StubWeatherProvider(
         error=WeatherTimeoutError("Timed out.")
     )
-    r504 = await async_client.get("/api/v1/weather/current?city=Hyderabad")
+    r504 = await async_client.get("/api/v1/weather/current?city=Hyderabad", headers=headers)
     assert r504.status_code == 504
 
 

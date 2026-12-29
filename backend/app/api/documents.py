@@ -355,11 +355,11 @@ async def documents_status(
         embedding_dimensions=emb["dimensions"],
         supported_extensions=list(SUPPORTED_DOCUMENT_EXTENSIONS),
         max_upload_size_mb=settings.max_upload_size_mb,
-        chunk_size=settings.rag_chunk_size,
-        chunk_overlap=settings.rag_chunk_overlap,
-        top_k=settings.rag_top_k,
-        min_similarity=settings.rag_min_similarity,
-        missing_env_vars=missing,
+        chunk_size=None if settings.is_production else settings.rag_chunk_size,
+        chunk_overlap=None if settings.is_production else settings.rag_chunk_overlap,
+        top_k=None if settings.is_production else settings.rag_top_k,
+        min_similarity=None if settings.is_production else settings.rag_min_similarity,
+        missing_env_vars=[] if settings.is_production else missing,
     )
 
 

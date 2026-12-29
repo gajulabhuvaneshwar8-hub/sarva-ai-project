@@ -301,18 +301,24 @@ export function fetchWeatherStatus(): Promise<WeatherStatusResponse> {
 
 export function fetchCurrentWeather(
   city: string,
-  units: "metric" | "imperial"
+  units: "metric" | "imperial",
+  authToken?: string | null
 ): Promise<CurrentWeatherResponse> {
   const qs = new URLSearchParams({ city, units });
-  return apiFetch<CurrentWeatherResponse>(`/api/v1/weather/current?${qs.toString()}`);
+  return apiFetch<CurrentWeatherResponse>(`/api/v1/weather/current?${qs.toString()}`, {
+    authToken,
+  });
 }
 
 export function fetchWeatherForecast(
   city: string,
-  units: "metric" | "imperial"
+  units: "metric" | "imperial",
+  authToken?: string | null
 ): Promise<WeatherForecastResponse> {
   const qs = new URLSearchParams({ city, units });
-  return apiFetch<WeatherForecastResponse>(`/api/v1/weather/forecast?${qs.toString()}`);
+  return apiFetch<WeatherForecastResponse>(`/api/v1/weather/forecast?${qs.toString()}`, {
+    authToken,
+  });
 }
 
 export function fetchAgricultureStatus(): Promise<AgricultureStatusResponse> {

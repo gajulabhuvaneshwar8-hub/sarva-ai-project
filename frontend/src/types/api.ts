@@ -513,10 +513,10 @@ export interface DocumentStatusConfigResponse {
   embedding_dimensions: number;
   supported_extensions: string[];
   max_upload_size_mb: number;
-  chunk_size: number;
-  chunk_overlap: number;
-  top_k: number;
-  min_similarity: number;
+  chunk_size: number | null;
+  chunk_overlap: number | null;
+  top_k: number | null;
+  min_similarity: number | null;
   missing_env_vars: string[];
 }
 

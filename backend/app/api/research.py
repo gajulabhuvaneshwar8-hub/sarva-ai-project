@@ -47,7 +47,10 @@ def get_search_provider(settings: Settings = Depends(get_settings)) -> SearchPro
     dependencies=[Depends(rate_limit_dependency("api"))],
 )
 async def research_status(settings: Settings = Depends(get_settings)) -> ResearchStatusResponse:
-    return ResearchStatusResponse(**get_search_status(settings))
+    data = get_search_status(settings)
+    if settings.is_production:
+        data = {**data, "missing_env_vars": []}
+    return ResearchStatusResponse(**data)
 
 
 @router.post(

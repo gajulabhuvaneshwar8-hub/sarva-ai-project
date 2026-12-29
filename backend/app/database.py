@@ -1,5 +1,6 @@
 """Async SQLAlchemy database configuration and safe connectivity probing."""
 
+import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from uuid import uuid4
@@ -74,13 +75,20 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
-async def check_database_connection() -> tuple[bool, str]:
-    """Probe PostgreSQL connectivity without raising startup failures."""
-    try:
+async def check_database_connection(*, timeout_seconds: float = 3.0) -> tuple[bool, str]:
+    """Probe PostgreSQL connectivity with a bounded timeout without raising startup failures."""
+
+    async def _probe() -> None:
         engine = get_engine()
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(_probe(), timeout=timeout_seconds)
         return True, "connected"
+    except TimeoutError:
+        logger.warning("Database connectivity check timed out after %.1fs", timeout_seconds)
+        return False, "timeout"
     except Exception as exc:
         logger.warning("Database connectivity check failed: %s", type(exc).__name__)
         return False, "unavailable"

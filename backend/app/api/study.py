@@ -42,7 +42,7 @@ async def study_status(settings: Settings = Depends(get_settings)) -> StudyStatu
         configured=ai["configured"],
         provider=ai["provider"],
         model=ai["model"],
-        missing_env_vars=ai["missing_env_vars"],
+        missing_env_vars=[] if settings.is_production else ai["missing_env_vars"],
         btech_formats=BTECH_FORMATS,
         mba_formats=MBA_FORMATS,
     )

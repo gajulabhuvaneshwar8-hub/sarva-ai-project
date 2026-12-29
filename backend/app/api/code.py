@@ -40,7 +40,10 @@ def get_sandbox_client(settings: Settings = Depends(get_settings)) -> SandboxCli
 @router.get("/status", response_model=CodeStatusResponse)
 async def code_status(settings: Settings = Depends(get_settings)) -> CodeStatusResponse:
     """Return non-sensitive sandbox readiness and resource limits."""
-    return CodeStatusResponse(**get_sandbox_status(settings))
+    data = get_sandbox_status(settings)
+    if settings.is_production:
+        data = {**data, "missing_env_vars": []}
+    return CodeStatusResponse(**data)
 
 
 @router.post(

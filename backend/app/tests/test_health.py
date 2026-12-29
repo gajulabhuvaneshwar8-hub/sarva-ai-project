@@ -5,9 +5,17 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import AsyncClient
 
+from app.api.health import reset_readiness_cache
 from app.config import Settings
 from app.utils.logging import SecretRedactionFilter
 import logging
+
+
+@pytest.fixture(autouse=True)
+def _clear_readiness_cache():
+    reset_readiness_cache()
+    yield
+    reset_readiness_cache()
 
 
 async def test_health_endpoint(async_client: AsyncClient) -> None:
@@ -32,7 +40,7 @@ async def test_readiness_endpoint_degraded_without_db(async_client: AsyncClient)
         new=AsyncMock(return_value=(False, "unavailable")),
     ):
         response = await async_client.get("/api/v1/health/ready")
-    assert response.status_code == 200
+    assert response.status_code == 503
     data = response.json()
     assert data["status"] == "degraded"
     assert data["database"] == "unavailable"
