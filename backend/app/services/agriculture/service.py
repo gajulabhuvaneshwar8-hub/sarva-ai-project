@@ -251,7 +251,8 @@ _TELUGU_DOSAGE_UNIT_RE = re.compile(
     r"(?:[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?)\s*"
     r"(?:మి\.?\s*లీ\.?|మిల్లీలీటర్(?:ల[ుో]?)?|గ్రాముల[ుో]?|గ్రా\.?|కి\.?\s*గ్రా\.?|"
     r"కిలోల[ుో]?|కేజీ(?:ల[ుో]?)?|లీటర్(?:ల[ుో]?)?|లీటరు|శాతం|%|"
-    r"kg(?:/(?:acre|ha))?|g(?:/(?:acre|ha|l))?|ml(?:/(?:acre|ha|l))?|l(?:/(?:acre|ha))?|ppm|mg/l)"
+    r"kg(?:/(?:acre|ha))?|g(?:/(?:acre|ha|l|lit\.?|ltr\.?))?|ml(?:/(?:acre|ha|l|lit\.?|ltr\.?))?|"
+    r"(?:l|lit\.?|ltr\.?)(?:/(?:acre|ha))?|ppm|mg/(?:l|lit\.?|ltr\.?))"
     r"|"
     r"(?:లీటరుకు|లీటరుకి|ఎకరానికి|హెక్టారుకు|మొక్కకు|ప్రతి\s+లీటరుకు)\s*"
     r"(?:[\d౦-౯]+(?:\.[\d౦-౯]+)?)"
@@ -286,8 +287,8 @@ _SPELLED_DOSAGE_EN_RE = re.compile(
 _SIMPLE_DOSAGE_EN_RE = re.compile(
     r"(?<![a-zA-Z0-9])"
     r"\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?\s*"
-    r"(?:(?:ml|g|gm|grams?|kg|l|liters?|litres?|tbsp|tsp|tablespoons?|teaspoons?|ppm)\b|%)"
-    r"(?=\s*(?:in|per|of|for|urea|dap|mop|npk|potash|kno3|potassium|calcium|magnesium|zinc|boron|sulphur|sulfur|13[-:]0[-:]45|19[-:]19[-:]19|neem|spray|apply|mix|solution|foliar|water|plant|acre|ha|hectare|seed|soil|[.,;:\[]|$))",
+    r"(?:(?:ml|g|gm|grams?|kg|l|liters?|litres?|ltrs?|tbsp|tsp|tablespoons?|teaspoons?|ppm)\b|%)"
+    r"(?=\s*(?:a\.?\s*i\.?\b|in|per|of|for|urea|dap|mop|npk|potash|kno3|potassium|calcium|magnesium|zinc|boron|sulphur|sulfur|13[-:]0[-:]45|19[-:]19[-:]19|neem|spray|apply|mix|solution|foliar|water|plant|acre|ha|hectare|seed|soil|[.,;:\[]|$))",
     re.IGNORECASE,
 )
 
@@ -1064,6 +1065,52 @@ def _trap_line_verified_in_sources(
     return True
 
 
+_DOSAGE_AI_ABBREV_RE = re.compile(r"(?:^|[\s(])a\.i$", re.IGNORECASE)
+_DOSAGE_UNIT_ABBREV_RE = re.compile(
+    r"(?:^|[\s(\d])(?:ml|m\.l|gm|gms|g|kg|kgs|mg|l|lit|ltr|ltrs)$",
+    re.IGNORECASE,
+)
+# Keep 'per' case-sensitive so sentence-starting "Per KVK advice, ..." still splits cleanly.
+_DOSAGE_RATE_CONT_RE = re.compile(r"^\s*(?:/|per\b)")
+
+
+def _split_dosage_segments(line: str) -> list[str]:
+    """Split a line into sentences without breaking dosage abbreviations like 'a.i. /ha' or 'ml. /L'."""
+    if not line:
+        return []
+    segments: list[str] = []
+    start = 0
+    n = len(line)
+    i = 0
+    while i < n:
+        ch = line[i]
+        if ch in ".!?" and i + 1 < n and line[i + 1].isspace():
+            should_split = True
+            if ch == ".":
+                if not _is_sentence_boundary_dot(line, i):
+                    should_split = False
+                elif (
+                    _DOSAGE_AI_ABBREV_RE.search(line[:i])
+                    or _DOSAGE_UNIT_ABBREV_RE.search(line[:i])
+                ) and _DOSAGE_RATE_CONT_RE.match(line[i + 1 :]):
+                    should_split = False
+            if should_split:
+                seg = line[start : i + 1].strip()
+                if seg:
+                    segments.append(seg)
+                j = i + 1
+                while j < n and line[j].isspace():
+                    j += 1
+                start = j
+                i = j
+                continue
+        i += 1
+    tail = line[start:].strip()
+    if tail:
+        segments.append(tail)
+    return segments
+
+
 def sanitize_chemical_dosages_with_meta(
     text: str,
     *,
@@ -1110,7 +1157,7 @@ def sanitize_chemical_dosages_with_meta(
             para_actives = set()
             sentences_since_chem = 99
 
-        segments = re.split(r"(?<=[.!?])\s+", raw_line)
+        segments = _split_dosage_segments(raw_line)
         kept_segments: list[str] = []
         for seg in segments:
             seg_has_te_script = bool(_TELUGU_SCRIPT_RE.search(seg))
@@ -1279,7 +1326,7 @@ def enforce_bilingual_safety_parity(
             if not raw_line.strip():
                 new_lines.append(raw_line)
                 continue
-            segments = re.split(r"(?<=[.!?])\s+", raw_line)
+            segments = _split_dosage_segments(raw_line)
             kept: list[str] = []
             for seg in segments:
                 # Skip segments that are already safety block notices.
@@ -1382,17 +1429,17 @@ _SOURCE_PESTICIDE_CONTEXT_RE = re.compile(
     r"chlorantraniliprole|cartap|profenophos|profenofos|acephate|diafenthiuron|"
     r"thiodicarb|butachlor|anilophos|anilofos|thiobencarb|pretilachlor|cyalofop|"
     r"ethoxysulfuron|ethoxy\s+sulfuron|pymetrozine|pymetrogen|pendimethalin|atrazine|nske|"
-    r"neem\s+oil|seed\s+treatment|root\s+dip|foliar\s+spray|a\.?i\.?|ec|sc|sl|wp|wdg|wg|sp|ws|fs|g)\b|"
+    r"neem\s+oil|seed\s+treatment|root\s+dip|foliar\s+spray|a\.?i\.?|\d+(?:\.\d+)?\s*(?:ec|sc|sl|wp|wdg|wg|sp|ws|fs))\b|"
     r"(?:పురుగుమందు|క్రిమిసంహారక|శిలీంద్రనాశని|కలుపుమందు|స్ప్రే|పిచికారీ|ఇమిడాక్లోప్రిడ్|మోనోక్రోటోఫాస్|క్లోరిపైరిఫాస్|కార్బెండజిమ్)",
     re.IGNORECASE,
 )
 
-# English explicit pesticide/chemical application dosage expressions (ml/L, ml/litre, g/L, g/kg, a.i./ha, etc.)
+# English explicit pesticide/chemical application dosage expressions (ml/L, ml/litre, ml/lit, g/ltr, g/kg, a.i./ha, etc.)
 _SOURCE_DOSAGE_EN_RE = re.compile(
     r"(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
     r"(?:"
-    r"(?:ml|m\.?l\.?|g|gm|gms|grams?|mg|l|litres?|liters?|kg|kgs?)\s*(?:a\.?\s*i\.?\s*)?"
-    r"(?:\s*/\s*|per\s+)(?:l|litres?|liters?|acre|ha|hectare|kg|seed|plant|tree)\b"
+    r"(?:ml|m\.?l\.?|g|gm|gms|grams?|mg|litres?|liters?|ltrs?\.?|lit\.?|l|kgs?|kg)\.?\s*(?:a\.?\s*i\.?\s*)?"
+    r"(?:\s*/\s*|\s+per\s+)(?:litres?|liters?|ltrs?\.?|lit\.?|l|acre|ha|hectare|kg|seed|plant|tree)(?![a-zA-Z0-9])"
     r"|(?:ml|m\.?l\.?|gm|gms|g|mg)\b(?:\s+of\s+(?:water|formulation))?"
     r"(?=(?:\s*(?:,|;|\.|or\b|and\b|\)|$|@))|(?:\s+(?:[A-Z]|in\b|on\b|for\b|to\b|per\b|at\b|with\b|by\b|from\b|spray\b|apply\b|use\b|before\b|after\b)))"
     r"|%\s*(?:a\.?\s*i\.?)?"
@@ -1403,12 +1450,12 @@ _SOURCE_DOSAGE_EN_RE = re.compile(
 # Always-redact strict concentration/rate units (even without nearby pesticide keyword).
 _SOURCE_ALWAYS_DOSAGE_EN_RE = re.compile(
     r"(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
-    r"(?:ml|m\.?l\.?|gm|gms|g|mg|l|litres?|liters?|kg)\s*"
-    r"(?:a\.?\s*i\.?\s*)?(?:\s*/\s*|per\s+)(?:l|litres?|liters?|kg\s*(?:of\s*)?seed|plant|tree)\b"
+    r"(?:ml|m\.?l\.?|gm|gms|g|mg|litres?|liters?|ltrs?\.?|lit\.?|l|kg)\.?\s*"
+    r"(?:a\.?\s*i\.?\s*)?(?:\s*/\s*|\s+per\s+)(?:litres?|liters?|ltrs?\.?|lit\.?|l|kg\s*(?:of\s*)?seed|plant|tree)(?![a-zA-Z0-9])"
     r"|(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
-    r"(?:kg|g|gm)\s*a\.?\s*i\.?\s*(?:\s*/\s*|per\s+)(?:ha|hectare|acre)\b"
+    r"(?:kg|g|gm)\.?\s*a\.?\s*i\.?\s*(?:\s*/\s*|\s+per\s+)(?:ha|hectare|acre)(?![a-zA-Z0-9])"
     r"|(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
-    r"(?:ml|m\.?l\.?|gm|gms)\s*(?:\s*/\s*|per\s+)(?:acre|ha|hectare)\b",
+    r"(?:ml|m\.?l\.?|gm|gms|ltrs?\.?|lit\.?)\.?\s*(?:\s*/\s*|\s+per\s+)(?:acre|ha|hectare)(?![a-zA-Z0-9])",
     re.IGNORECASE,
 )
 
@@ -1416,10 +1463,17 @@ _SOURCE_ALWAYS_DOSAGE_EN_RE = re.compile(
 _SOURCE_DOSAGE_TE_RE = re.compile(
     r"(?:(?:లీటరుకు|లీటర్‌కు|లీటర్కు|ఎకరానికి|హెక్టారుకు|కిలో\s*(?:విత్తనానికి|కు))\s*"
     r"[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?\s*"
-    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?|లీ\.?|ml|m\.?l\.?|gm|g|kg|l)"
+    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:ల|లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?|లీ\.?|ml|m\.?l\.?|gm|g|kg|litres?|liters?|ltrs?\.?|lit\.?|l)"
     r"|[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?\s*"
-    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?)\s*"
-    r"(?:/|per\s*)\s*(?:లీ\.?|లీటరు|లిటర్|l|litre|liter|కిలో|kg|ఎకరానికి|ఎకరా|acre|హెక్టారుకు|హెక్టారు|ha))",
+    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:ల|లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?)\s*"
+    r"(?:/|per\s*)\s*(?:లీ\.?|లీటరు|లిటర్|litres?|liters?|ltrs?\.?|lit\.?|l|కిలో|kg|ఎకరానికి|ఎకరా|acre|హెక్టారుకు|హెక్టారు|ha)"
+    r"|[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?\s*"
+    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:ల|లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?|ml|m\.?l\.?|gm|g)\s*"
+    r"(?:ఒక\s+|ప్రతి\s+|[\d౦-౯]+(?:\.[\d౦-౯]+)?\s+)?(?:లీటర్ల|లీటరు|లీటర్|లిటర్|litres?|liters?|ltrs?\.?|lit\.?|l)\s*"
+    r"(?:నీటిలో|నీటికి|నీటితో|నీరు)"
+    r"|[\d౦-౯]+(?:\.[\d౦-౯]+)?(?:\s*[-–]\s*[\d౦-౯]+(?:\.[\d౦-౯]+)?)?\s*"
+    r"(?:మి\.?\s*లీ\.?|మిల్లీ\s*లీటర్(?:ల|లు|ు)?|గ్రా\.?|గ్రాము(?:లు)?|కి\.?\s*గ్రా\.?|ml|m\.?l\.?|gm|g|kg|ltrs?\.?|lit\.?)\s*"
+    r"(?:ఎకరానికి|ఎకరాకు|హెక్టారుకు|కిలో\s*విత్తనానికి))",
     re.IGNORECASE,
 )
 
@@ -1443,42 +1497,26 @@ def _redact_source_segment(seg: str) -> str:
     # 3. Inside pesticide/spray/formulation context clauses, also redact shorthand rates
     #    like "(0.04%)", "@ 0.04%", "imidacloprid 0.25 ml", "acetamiprid 0.2 g", "@ 12.5 kg/ha", "0.5 l/ha".
     if _SOURCE_PESTICIDE_CONTEXT_RE.search(seg):
-        has_chemical_pct_ctx = bool(
-            re.search(
-                r"\b(?:spray|pesticide|insecticide|fungicide|herbicide|weedicide|miticide|acaricide|"
-                r"imidacloprid|monocrotophos|chlorpyriphos|chlorpyrifos|acetamiprid|thiamethoxam|"
-                r"buprofezin|ethiprole|etofenprox|fenobucarb|dimethoate|nuvacron|carbofuran|"
-                r"phorate|carbendazim|propiconazole|tricyclazole|validamycin|chlorothalonil|"
-                r"chlorantraniliprole|cartap|profenophos|profenofos|acephate|diafenthiuron|"
-                r"thiodicarb|butachlor|anilophos|anilofos|thiobencarb|pretilachlor|cyalofop|"
-                r"ethoxysulfuron|ethoxy\s+sulfuron|pymetrozine|pymetrogen|pendimethalin|atrazine|nske|"
-                r"neem\s+oil|seed\s+treatment|root\s+dip|foliar\s+spray|a\.?i\.?|\d+(?:\.\d+)?\s*(?:ec|sc|sl|wp|wdg|wg|sp|ws|fs))\b|"
-                r"(?:పురుగుమందు|క్రిమిసంహారక|శిలీంద్రనాశని|కలుపుమందు|స్ప్రే|పిచికారీ)",
-                seg,
-                re.IGNORECASE,
-            )
+        out = _SOURCE_DOSAGE_EN_RE.sub(redaction_en, out)
+        # Also redact shorthand "@ 25 kg/ha" or "12.5 kg/ha" / "0.5 l/ha" in chemical contexts.
+        out = re.sub(
+            r"(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
+            r"(?:kg|g|gm|litres?|liters?|ltrs?\.?|lit\.?|l)\.?\s*(?:/|\s+per\s+)(?:ha|hectare|acre|kg)(?![a-zA-Z0-9])",
+            redaction_en,
+            out,
+            flags=re.IGNORECASE,
         )
-        if has_chemical_pct_ctx:
-            out = _SOURCE_DOSAGE_EN_RE.sub(redaction_en, out)
-            # Also redact shorthand "@ 25 kg/ha" or "12.5 kg/ha" / "0.5 l/ha" in chemical contexts.
-            out = re.sub(
-                r"(?:@\s*)?(?:\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
-                r"(?:kg|g|gm|l|litres?|liters?)\s*(?:/|per\s*)(?:ha|hectare|acre|kg)\b",
-                redaction_en,
-                out,
-                flags=re.IGNORECASE,
-            )
-            # Collapse "(@ [pesticide dosage redacted for safety])" or "( [pesticide dosage redacted for safety] )"
-            out = re.sub(
-                r"\(\s*" + re.escape(redaction_en) + r"\s*\)",
-                redaction_en,
-                out,
-            )
-            out = re.sub(
-                r"@\s*" + re.escape(redaction_en),
-                redaction_en,
-                out,
-            )
+        # Collapse "(@ [pesticide dosage redacted for safety])" or "( [pesticide dosage redacted for safety] )"
+        out = re.sub(
+            r"\(\s*" + re.escape(redaction_en) + r"\s*\)",
+            redaction_en,
+            out,
+        )
+        out = re.sub(
+            r"@\s*" + re.escape(redaction_en),
+            redaction_en,
+            out,
+        )
 
     # Collapse consecutive identical redaction tokens separated only by whitespace/punctuation like "or", ",", "/".
     for tok in (redaction_en, redaction_te):
@@ -1516,28 +1554,58 @@ def sanitize_source_text_for_display(text: str | None) -> str:
 def _sanitize_assessments_for_display(
     assessments: list[AgriSourceAssessment],
 ) -> list[AgriSourceAssessment]:
-    """Return display-safe copies of AgriSourceAssessment with redacted source snippets."""
+    """Return display-safe copies of AgriSourceAssessment with redacted source titles and snippets."""
     safe_list: list[AgriSourceAssessment] = []
     for item in assessments:
+        redacted_title = sanitize_source_text_for_display(item.source.title)
         redacted_snippet = sanitize_source_text_for_display(item.source.snippet)
-        safe_source = replace(item.source, snippet=redacted_snippet)
+        safe_source = replace(item.source, title=redacted_title, snippet=redacted_snippet)
         safe_list.append(replace(item, source=safe_source))
+    return safe_list
+
+
+def _sanitize_rejected_assessments_for_display(
+    assessments: list[AgriSourceAssessment],
+) -> list[AgriSourceAssessment]:
+    """Return display-safe copies of rejected assessments with redacted titles and reasons."""
+    safe_list: list[AgriSourceAssessment] = []
+    for item in assessments:
+        redacted_title = sanitize_source_text_for_display(item.source.title)
+        redacted_reason = (
+            sanitize_source_text_for_display(item.rejection_reason)
+            if item.rejection_reason
+            else item.rejection_reason
+        )
+        safe_source = replace(item.source, title=redacted_title)
+        safe_list.append(replace(item, source=safe_source, rejection_reason=redacted_reason))
     return safe_list
 
 
 def _sanitize_claim_verifications_for_display(
     verifications: list[ClaimVerification],
 ) -> list[ClaimVerification]:
-    """Return display-safe copies of ClaimVerification with redacted claim/passage text."""
+    """Return display-safe copies of ClaimVerification with redacted claim, title, and passage text."""
     safe_list: list[ClaimVerification] = []
     for cv in verifications:
         safe_claim = sanitize_source_text_for_display(cv.claim)
+        safe_title = (
+            sanitize_source_text_for_display(cv.supporting_source_title)
+            if cv.supporting_source_title
+            else cv.supporting_source_title
+        )
         safe_passage = (
             sanitize_source_text_for_display(cv.supporting_passage)
             if cv.supporting_passage
             else cv.supporting_passage
         )
-        safe_list.append(replace(cv, claim=safe_claim, supporting_passage=safe_passage))
+        safe_list.append(
+            replace(
+                cv,
+                claim=safe_claim,
+                supporting_source_title=safe_title,
+                supporting_passage=safe_passage,
+            )
+        )
     return safe_list
 
 
@@ -1930,6 +1998,7 @@ async def ask_agriculture(
 
     # 3. Grounded AI synthesis (fails honestly if LLM key is missing)
     display_assessments = _sanitize_assessments_for_display(accepted_assessments)
+    display_rejected = _sanitize_rejected_assessments_for_display(rejected_assessments)
     display_sources = [a.source for a in display_assessments]
 
     if llm_provider is None or not llm_provider.is_configured():
@@ -1945,7 +2014,7 @@ async def ask_agriculture(
             weather_context=weather_context,
             unavailable_integrations=unavailable,
             accepted_assessments=display_assessments,
-            rejected_assessments=rejected_assessments,
+            rejected_assessments=display_rejected,
             weather_stale=weather_stale,
             weather_freshness_status=weather_freshness_status,
             weather_observation_utc=weather_obs_utc,
@@ -1998,7 +2067,7 @@ async def ask_agriculture(
             weather_context=weather_context,
             unavailable_integrations=unavailable,
             accepted_assessments=display_assessments,
-            rejected_assessments=rejected_assessments,
+            rejected_assessments=display_rejected,
             weather_stale=weather_stale,
             weather_freshness_status=weather_freshness_status,
             weather_observation_utc=weather_obs_utc,
@@ -2094,6 +2163,7 @@ async def ask_agriculture(
         sections.get("english", ""),
         sections.get("telugu", ""),
         accepted_count=len(accepted_assessments),
+        additional_text=sections.get("additional", ""),
     )
     combined_bilingual_warnings = list(dict.fromkeys([*parity_warnings, *bilingual_check.warnings]))
 
@@ -2111,7 +2181,7 @@ async def ask_agriculture(
         unavailable_integrations=unavailable,
         model_name=result.model,
         accepted_assessments=display_assessments,
-        rejected_assessments=rejected_assessments,
+        rejected_assessments=display_rejected,
         claim_verifications=display_verifications,
         total_claims_detected=claim_batch.total_claims_detected,
         verified_claims_count=claim_batch.verified_claims_count,

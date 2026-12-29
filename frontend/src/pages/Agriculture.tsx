@@ -5,6 +5,7 @@ import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { ApiError, askAgricultureApi, fetchAgricultureStatus } from "../services/api";
 import type { AgricultureAskResponse, AgricultureStatusResponse } from "../types/api";
+import { isSafeUrl } from "../utils/url";
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
@@ -478,14 +479,20 @@ export default function Agriculture() {
                       {cv.supporting_source_url && cv.supporting_source_title && (
                         <p className="text-[11px] text-ink-secondary">
                           Supporting source:{" "}
-                          <a
-                            href={cv.supporting_source_url}
-                            target="_blank"
-                            rel="noreferrer noopener"
-                            className="font-medium text-brand-primary hover:underline"
-                          >
-                            {cv.supporting_source_title}
-                          </a>
+                          {isSafeUrl(cv.supporting_source_url) ? (
+                            <a
+                              href={cv.supporting_source_url.trim()}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              className="font-medium text-brand-primary hover:underline"
+                            >
+                              {cv.supporting_source_title}
+                            </a>
+                          ) : (
+                            <span className="font-medium text-ink-primary">
+                              {cv.supporting_source_title}
+                            </span>
+                          )}
                         </p>
                       )}
                       {cv.supporting_passage && (
@@ -516,15 +523,21 @@ export default function Agriculture() {
                     className="rounded-xl border border-surface-border bg-surface-card p-4 shadow-sm space-y-1.5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <a
-                        href={src.url}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-primary hover:underline"
-                      >
-                        [{src.index}] {src.title}
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      </a>
+                      {isSafeUrl(src.url) ? (
+                        <a
+                          href={src.url.trim()}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-primary hover:underline"
+                        >
+                          [{src.index}] {src.title}
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-primary">
+                          [{src.index}] {src.title}
+                        </span>
+                      )}
                       <div className="flex flex-wrap items-center gap-1.5">
                         {src.region_label && (
                           <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${regionBadgeStyle(src.region_group)}`}>
@@ -571,14 +584,20 @@ export default function Agriculture() {
               <ul className="mt-3 space-y-2 border-t border-surface-border pt-3">
                 {result.rejected_sources.map((rej) => (
                   <li key={rej.url} className="space-y-0.5">
-                    <a
-                      href={rej.url}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="font-medium text-ink-primary hover:underline"
-                    >
-                      {rej.title} ({rej.domain})
-                    </a>
+                    {isSafeUrl(rej.url) ? (
+                      <a
+                        href={rej.url.trim()}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="font-medium text-ink-primary hover:underline"
+                      >
+                        {rej.title} ({rej.domain})
+                      </a>
+                    ) : (
+                      <span className="font-medium text-ink-primary">
+                        {rej.title} ({rej.domain})
+                      </span>
+                    )}
                     <p className="text-[11px] text-ink-secondary">
                       {rej.source_tier} — {rej.rejection_reason}
                     </p>

@@ -1,14 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-
-function isSafeUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
+import { isSafeUrl } from "../../utils/url";
 
 function renderInline(text: string): ReactNode[] {
   // Matches: **bold**, *italic*, `code`, or [label](url)

@@ -324,17 +324,17 @@ _QUANTITY_UNIT_RE = re.compile(
     r"q\s*/\s*(?:ha|hectare)|"
     r"t\s*/\s*(?:ha|hectare)|"
     r"tonnes?\s*/\s*(?:ha|hectare)|"
-    r"kg\s*/\s*(?:acre|ha|hectare)|"
-    r"g\s*/\s*(?:acre|ha|hectare|l|liter|litre)|"
-    r"mg\s*/\s*(?:l|liter|litre)|"
-    r"ml\s*/\s*(?:acre|ha|hectare|l|liter|litre)|"
-    r"l\s*/\s*(?:acre|ha|hectare)|"
-    r"lit(?:er|re)s?\s*/\s*(?:acre|ha|hectare)|"
-    r"kg\s+per\s+(?:acre|ha|hectare)|"
-    r"g(?:rams?)?\s+per\s+(?:acre|ha|hectare|l|liter|litre)|"
-    r"mg\s+per\s+(?:l|liter|litre)|"
-    r"ml\s+per\s+(?:acre|ha|hectare|l|liter|litre)|"
-    r"lit(?:er|re)s?\s+per\s+(?:acre|ha|hectare)|"
+    r"kg\.?\s*/\s*(?:acre|ha|hectare)|"
+    r"g\.?\s*/\s*(?:acre|ha|hectare|litres?|liters?|litre|liter|ltrs?\.?|lit\.?|l)|"
+    r"mg\.?\s*/\s*(?:litres?|liters?|litre|liter|ltrs?\.?|lit\.?|l)|"
+    r"ml\.?\s*/\s*(?:acre|ha|hectare|litres?|liters?|litre|liter|ltrs?\.?|lit\.?|l)|"
+    r"(?:lit(?:er|re)s?|ltrs?\.?|lit\.?)\s*/\s*(?:acre|ha|hectare)|"
+    r"l\.?\s*/\s*(?:acre|ha|hectare)|"
+    r"kg\.?\s+per\s+(?:acre|ha|hectare)|"
+    r"g(?:rams?)?\.?\s+per\s+(?:acre|ha|hectare|litres?|liters?|litre|liter|ltrs?\.?|lit\.?|l)|"
+    r"mg\.?\s+per\s+(?:litres?|liters?|litre|liter|ltrs?\.?|lit\.?|l)|"
+    r"ml\.?\s+per\s+(?:acre|ha|hectare|litres?|liters?|litre|liter|ltrs?\.?|lit\.?|l)|"
+    r"(?:lit(?:er|re)s?|ltrs?\.?|lit\.?)\s+per\s+(?:acre|ha|hectare)|"
     r"quintals?\s+per\s+(?:ha|hectare)|"
     r"tonnes?\s+per\s+(?:ha|hectare)|"
     r"(?:(?:sticky|pheromone|light|yellow)\s+)?traps?\s*/\s*(?:acre|ha|hectare)|"
@@ -344,7 +344,7 @@ _QUANTITY_UNIT_RE = re.compile(
     r"°\s*c|°\s*f|"
     r"cm|mm|ppm|ph|"
     r"kg|ml|mg|"
-    r"lit(?:er|re)s?|"
+    r"lit(?:er|re)s?|ltrs?|"
     r"days?|hours?|hrs?|weeks?|"
     r"g|l|m"
     r")"
@@ -367,6 +367,9 @@ _UNIT_CANONICAL_MAP: dict[str, tuple[str, str, float | None]] = {
     "l": ("l", "volume", 1000.0),
     "liter": ("l", "volume", 1000.0),
     "litre": ("l", "volume", 1000.0),
+    "lit": ("l", "volume", 1000.0),
+    "ltr": ("l", "volume", 1000.0),
+    "ltrs": ("l", "volume", 1000.0),
     "kg/acre": ("kg/acre", "mass_per_area", 2471.05381),  # base: g/ha (1 ha = 2.47105381 acres)
     "g/acre": ("g/acre", "mass_per_area", 2.47105381),
     "kg/ha": ("kg/ha", "mass_per_area", 1000.0),          # base: g/ha
@@ -1600,8 +1603,11 @@ def _canonicalize_unit(raw_unit: str) -> str:
     """Normalize whitespace, pluralization, and wording variants to a canonical unit key."""
     u = re.sub(r"\s+", "", raw_unit.lower())
     u = u.replace("per", "/")
+    u = u.replace("./", "/")
+    u = u.rstrip(".")
     u = u.replace("hectare", "ha").replace("litres", "l").replace("liters", "l")
     u = u.replace("litre", "l").replace("liter", "l")
+    u = re.sub(r"(?:ltrs?\.?|lit\.?)(?=/|$)", "l", u)
     u = u.replace("grams", "g").replace("gram", "g")
     u = u.replace("quintals", "quintal").replace("tonnes", "t").replace("tonne", "t")
     u = u.replace("days", "day").replace("hours", "hour").replace("hrs", "hour").replace("hr", "hour")
@@ -1656,12 +1662,14 @@ def quantity_matches_with_unit(
 
     Bare numbers NEVER satisfy a mismatched unit (e.g., '2 days' != '2 kg/ha', '2%' != '2 ml/l').
     """
-    c_num, c_unit = claim_qty
+    c_num, c_unit_raw = claim_qty
+    c_unit = _canonicalize_unit(c_unit_raw)
     c_key = _normalize_qty_key(c_num, c_unit)
     c_meta = _UNIT_CANONICAL_MAP.get(c_unit)
     c_range = _parse_numeric_range(c_num)
 
-    for s_num, s_unit in source_qtys:
+    for s_num, s_unit_raw in source_qtys:
+        s_unit = _canonicalize_unit(s_unit_raw)
         if _normalize_qty_key(s_num, s_unit) == c_key:
             return True
         if c_meta is None or c_range is None:
@@ -1884,8 +1892,8 @@ _TELUGU_UNIT_EXTRACT_RE = re.compile(
     r"(?:"
     r"(\d+(?:\.\d+)?(?:\s*(?:[-–]|to)\s*\d+(?:\.\d+)?)?)\s*"
     r"(కి\.?\s*గ్రా\.?\s*/\s*(?:ఎకరం|ఎకరానికి|హెక్టార్|హెక్టారుకు)|"
-    r"మి\.?\s*లీ\.?\s*/\s*(?:లీటర్|లీటరుకు|ఎకరం|హెక్టార్)|"
-    r"గ్రా\.?\s*/\s*(?:లీటర్|లీటరుకు|ఎకరం|హెక్టార్)|"
+    r"మి\.?\s*లీ\.?\s*/\s*(?:లీటర్|లీటరుకు|ఎకరం|హెక్టార్|litres?|liters?|ltrs?\.?|lit\.?|l)|"
+    r"గ్రా\.?\s*/\s*(?:లీటర్|లీటరుకు|ఎకరం|హెక్టార్|litres?|liters?|ltrs?\.?|lit\.?|l)|"
     r"(?:జిగురు\s*|ఫెరోమోన్\s*|లైట్\s*)?(?:ట్రాప్స్?|ఎరలు|ఉచ్చులు)\s*/\s*(?:ఎకరం|ఎకరానికి|హెక్టార్|హెక్టారుకు)|"
     r"సెం\.?\s*మీ\.?|సెంటీమీటర్(?:ల[ుో]?)?|"
     r"మి\.?\s*మీ\.?|మిల్లీమీటర్(?:ల[ుో]?)?|"
@@ -1949,7 +1957,7 @@ def _canonicalize_te_unit(raw_unit: str, postposition: str = "") -> str:
             return f"{base}/acre" if base else u
         if any(k in u for k in ("హెక్ట",)):
             return f"{base}/ha" if base else u
-        if any(k in u for k in ("లీట",)):
+        if any(k in u for k in ("లీట",)) or re.search(r"/(?:litres?|liters?|ltrs?\.?|lit\.?|l)$", u):
             return f"{base}/l" if base else u
     if pp:
         if "ఎకరానికి" in pp and base in {"kg", "g", "ml", "l", "traps"}:
@@ -2797,11 +2805,13 @@ def check_bilingual_and_citation_consistency(
     telugu_text: str,
     *,
     accepted_count: int | None = None,
+    additional_text: str = "",
 ) -> BilingualConsistencyResult:
     """Validate citation indices, (number, unit) consistency, and chemical hints independently.
 
     - Never silently remaps invalid citation indices.
     - Never marks Telugu claims Supported based on English verification.
+    - Validates citation indices in additional_text without including it in English-Telugu parity.
     - Allows dimensionally valid conversions (e.g. 2 cm == 20 mm, 50 kg/acre == 123.55 kg/ha).
     - Rejects invalid conversions (e.g. 2 days != 2 kg/ha, 2% != 2 ml/l).
     """
@@ -2810,11 +2820,13 @@ def check_bilingual_and_citation_consistency(
 
     en_cites = sorted({int(n) for n in _CITATION_RE.findall(english_text or "")})
     te_cites = sorted({int(n) for n in _CITATION_RE.findall(telugu_text or "")})
+    add_cites = sorted({int(n) for n in _CITATION_RE.findall(additional_text or "")})
 
     # 1. Validate citation indices independently against accepted source count.
     if accepted_count is not None:
         bad_en = [n for n in en_cites if n < 1 or n > accepted_count]
         bad_te = [n for n in te_cites if n < 1 or n > accepted_count]
+        bad_add = [n for n in add_cites if n < 1 or n > accepted_count]
         if bad_en:
             msg = (
                 f"English section references invalid citation index(es) {bad_en} "
@@ -2825,6 +2837,13 @@ def check_bilingual_and_citation_consistency(
         if bad_te:
             msg = (
                 f"Telugu section references invalid citation index(es) {bad_te} "
+                f"(accepted sources available: {accepted_count})."
+            )
+            invalid_citations.append(msg)
+            warnings.append(msg)
+        if bad_add:
+            msg = (
+                f"Additional section references invalid citation index(es) {bad_add} "
                 f"(accepted sources available: {accepted_count})."
             )
             invalid_citations.append(msg)
