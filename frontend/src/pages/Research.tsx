@@ -75,7 +75,9 @@ export default function Research() {
           title="Search API key not configured on backend"
           description={
             status.diagnostic ||
-            `Active search provider "${status.provider}" requires ${status.missing_env_vars.join(", ")} in backend/.env. SarvaAI never invents URLs or citations.`
+            (status.missing_env_vars.length > 0
+              ? `Active search provider "${status.provider}" requires ${status.missing_env_vars.join(", ")} in backend/.env. SarvaAI never invents URLs or citations.`
+              : `Active search provider "${status.provider}" is not currently configured on the server. SarvaAI never invents URLs or citations.`)
           }
         />
       )}

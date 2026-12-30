@@ -24,6 +24,7 @@ from app.api.workspace import router as workspace_router
 from app.config import get_settings
 from app.database import dispose_engine
 from app.security.rate_limit import async_close_rate_limit_client
+from app.services.weather.providers import async_close_weather_client
 from app.utils.exceptions import register_exception_handlers
 from app.utils.logging import configure_logging
 
@@ -42,6 +43,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
         settings.environment,
     )
     yield
+    await async_close_weather_client()
     await async_close_rate_limit_client()
     await dispose_engine()
     logger.info("Shutdown complete for %s", settings.app_name)

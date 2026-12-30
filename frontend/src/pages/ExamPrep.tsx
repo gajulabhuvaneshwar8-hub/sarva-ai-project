@@ -462,7 +462,11 @@ export default function ExamPrep() {
         <StatusBanner
           tone="warning"
           title="AI provider key not configured"
-          description={`Set ${status.missing_env_vars.join(", ")} in backend/.env to generate grounded questions and evaluate descriptive mock-test answers.`}
+          description={
+            status.missing_env_vars.length > 0
+              ? `Set ${status.missing_env_vars.join(", ")} in backend/.env to generate grounded questions and evaluate descriptive mock-test answers.`
+              : "AI generation is not currently configured on the server to generate grounded questions or evaluate descriptive mock-test answers."
+          }
         />
       )}
 

@@ -645,13 +645,15 @@ async def generate_questions_endpoint(
     try:
         llm = build_llm_provider(settings)
         if not llm.is_configured():
-            env_key = "GEMINI_API_KEY" if llm.provider_name == "gemini" else "OPENAI_API_KEY"
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"{env_key} is not configured in backend/.env.",
+                detail="AI service is not configured.",
             )
     except ProviderNotConfiguredError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service is not configured.",
+        ) from exc
 
     doc = await _get_owned_doc(db, auth_user, mat.document_id)
     try:
@@ -859,7 +861,7 @@ async def regenerate_question_bank(
     if not llm.is_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI provider API key is not configured in backend/.env.",
+            detail="AI service is not configured.",
         )
 
     context_text, valid_pages, detected_title = await _load_unit_context(
@@ -1120,38 +1122,32 @@ async def generate_mock_test_endpoint(
                 ),
             )
 
-        missing_key_hint = (
-            "GEMINI_API_KEY" if (settings.ai_provider or "gemini").lower() == "gemini" else "OPENAI_API_KEY"
-        )
         try:
             cand = build_llm_provider(settings)
             if not cand.is_configured():
-                env_key = "GEMINI_API_KEY" if cand.provider_name == "gemini" else "OPENAI_API_KEY"
                 if not matching_existing:
                     raise HTTPException(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                         detail=(
-                            f"AI provider API key ({env_key}) is missing in backend/.env, and no saved "
+                            f"AI generation service is not configured, and no saved "
                             f"{types_label} questions were found for {scope_label}. "
-                            f"Configure {env_key} or generate matching question banks first."
+                            "Generate matching question banks once AI generation is configured."
                         ),
                     )
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail=(
                         f"Insufficient saved questions: found {len(matching_existing)} of {payload.question_count} "
-                        f"matching {types_label} question(s) for {scope_label}, and {env_key} is missing in "
-                        f"backend/.env to generate the remaining {needed_count}."
+                        f"matching {types_label} question(s) for {scope_label}, and AI generation is not "
+                        f"configured to generate the remaining {needed_count}."
                     ),
                 )
             llm = cand
         except ProviderNotConfiguredError as exc:
+            logger.warning("Mock test AI provider not configured: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=(
-                    f"AI provider is not configured ({missing_key_hint} may be missing or invalid in backend/.env): "
-                    f"{exc}"
-                ),
+                detail="AI service is not configured.",
             ) from exc
 
         try:

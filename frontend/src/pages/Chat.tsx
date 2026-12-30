@@ -92,7 +92,11 @@ export default function Chat() {
           <StatusBanner
             tone="warning"
             title="AI provider key not configured on backend"
-            description={`Active provider "${aiStatus.provider}" requires ${aiStatus.missing_env_vars.join(", ")} in backend/.env. No simulated or fake AI answers will be returned.`}
+            description={
+              aiStatus.missing_env_vars.length > 0
+                ? `Active provider "${aiStatus.provider}" requires ${aiStatus.missing_env_vars.join(", ")} in backend/.env. No simulated or fake AI answers will be returned.`
+                : `Active provider "${aiStatus.provider}" is not currently configured on the server. No simulated or fake AI answers will be returned.`
+            }
           />
         </div>
       )}

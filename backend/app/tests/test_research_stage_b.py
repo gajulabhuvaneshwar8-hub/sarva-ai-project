@@ -154,7 +154,8 @@ async def test_research_rejects_unauthenticated_and_missing_key(async_client: As
         json={"query": "AI news"},
     )
     assert missing.status_code == 503
-    assert "SEARCH_API_KEY" in missing.json()["error"]["message"]
+    assert missing.json()["error"]["message"] == "Web search service is not configured."
+    assert "backend/.env" not in missing.json()["error"]["message"]
 
 
 async def test_research_returns_sources_without_synthesis_when_llm_missing(

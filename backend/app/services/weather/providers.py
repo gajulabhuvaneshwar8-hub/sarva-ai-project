@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import logging
 import re
+import threading
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,6 +18,62 @@ logger = logging.getLogger(__name__)
 
 _CITY_RE = re.compile(r"^[\w\s.,'-]{2,100}$", re.UNICODE)
 _RETRYABLE_STATUS = {500, 502, 503, 504}
+_WEATHER_POOL_LIMITS = httpx.Limits(
+    max_connections=20,
+    max_keepalive_connections=10,
+    keepalive_expiry=30.0,
+)
+_weather_client_lock = threading.Lock()
+_weather_async_client_loop: asyncio.AbstractEventLoop | None = None
+_weather_async_client: httpx.AsyncClient | None = None
+
+
+def get_shared_weather_async_client(*, timeout_seconds: float = 15.0) -> httpx.AsyncClient:
+    """Return a lazily created pooled AsyncClient bound to the current running event loop."""
+    global _weather_async_client_loop, _weather_async_client
+    loop = asyncio.get_running_loop()
+    with _weather_client_lock:
+        if (
+            _weather_async_client is not None
+            and _weather_async_client_loop is loop
+            and not _weather_async_client.is_closed
+        ):
+            return _weather_async_client
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_seconds),
+            limits=_WEATHER_POOL_LIMITS,
+            follow_redirects=False,
+            trust_env=True,
+        )
+        _weather_async_client_loop = loop
+        _weather_async_client = client
+        return client
+
+
+async def async_close_weather_client() -> None:
+    """Safely and idempotently close the pooled weather AsyncClient owned by the current loop."""
+    global _weather_async_client_loop, _weather_async_client
+    running_loop = asyncio.get_running_loop()
+    with _weather_client_lock:
+        client = _weather_async_client
+        owner_loop = _weather_async_client_loop
+        _weather_async_client = None
+        _weather_async_client_loop = None
+    if (
+        client is not None
+        and owner_loop is running_loop
+        and not owner_loop.is_closed()
+        and not client.is_closed
+    ):
+        await client.aclose()
+
+
+def reset_weather_client_state() -> None:
+    """Drop any cached weather AsyncClient reference (used in tests)."""
+    global _weather_async_client_loop, _weather_async_client
+    with _weather_client_lock:
+        _weather_async_client_loop = None
+        _weather_async_client = None
 
 # Standard WMO weather interpretation codes returned by Open-Meteo.
 _WMO_WEATHER_CODES: dict[int, tuple[str, str]] = {
@@ -246,10 +303,11 @@ async def _get_json_with_retry(
 ) -> dict[str, Any]:
     """Perform a GET request with bounded retries and safe error messages."""
     last_exc: Exception | None = None
+    client = get_shared_weather_async_client(timeout_seconds=timeout_seconds)
+    req_timeout = httpx.Timeout(timeout_seconds)
     for attempt in range(max_retries + 1):
         try:
-            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-                response = await client.get(url, params=params)
+            response = await client.get(url, params=params, timeout=req_timeout)
         except httpx.TimeoutException as exc:
             last_exc = exc
             if attempt < max_retries:

@@ -71,7 +71,7 @@ async def research_search(
     if not search_provider.is_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="SEARCH_API_KEY is not configured in backend/.env.",
+            detail="Web search service is not configured.",
         )
 
     query = payload.query.strip()

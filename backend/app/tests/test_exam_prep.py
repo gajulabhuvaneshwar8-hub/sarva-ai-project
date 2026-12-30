@@ -652,7 +652,9 @@ async def test_mock_test_actionable_errors(async_client: AsyncClient) -> None:
     # 2. Missing GEMINI_API_KEY and no matching saved questions -> 503
     r_key = await _run_case(llm=_RoutedStubLLM(configured=False))
     assert r_key.status_code == 503
-    assert "GEMINI_API_KEY" in r_key.json()["error"]["message"]
+    assert "not configured" in r_key.json()["error"]["message"].lower()
+    assert "backend/.env" not in r_key.json()["error"]["message"]
+    assert "GEMINI_API_KEY" not in r_key.json()["error"]["message"]
 
     # 3. Partial saved questions + missing key -> 503 with exact counts
     partial_q = _make_question_row(

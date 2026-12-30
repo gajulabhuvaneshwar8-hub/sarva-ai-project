@@ -275,7 +275,7 @@ async def _process_document_pipeline(
                 db,
                 doc,
                 "Text extracted successfully, but embeddings are not configured. "
-                "Set the required AI embedding API key in backend/.env and click Retry.",
+                "Configure the AI embedding provider on the server and click Retry.",
             )
             return 0
 
@@ -518,10 +518,9 @@ async def reprocess_document(
     """Re-extract, re-chunk, and re-embed an owned document."""
     doc = await _get_owned_document(db, auth_user, document_id)
     if not embedding_provider.is_configured():
-        env_key = "GEMINI_API_KEY" if embedding_provider.provider_name == "gemini" else "OPENAI_API_KEY"
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"{env_key} is not configured in backend/.env for document embeddings.",
+            detail="Document embedding service is not configured.",
         )
     file_path = _resolve_safe_document_path(settings, doc)
     chunk_count = await _process_document_pipeline(
@@ -589,15 +588,14 @@ async def chat_with_documents(
         )
 
     if not embedding_provider.is_configured():
-        env_key = "GEMINI_API_KEY" if embedding_provider.provider_name == "gemini" else "OPENAI_API_KEY"
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"{env_key} is not configured in backend/.env for document embeddings.",
+            detail="Document embedding service is not configured.",
         )
     if not llm_provider.is_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI provider API key is not configured in backend/.env.",
+            detail="AI service is not configured.",
         )
 
     # Verify ownership and indexed chunk availability of explicitly selected document IDs.

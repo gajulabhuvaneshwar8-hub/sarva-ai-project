@@ -121,7 +121,11 @@ export default function Coding() {
         <StatusBanner
           tone="warning"
           title="Isolated sandbox service unavailable"
-          description={`Configure ${status.missing_env_vars.join(", ")} in backend/.env and start docker-compose.sandbox.yml to enable code execution. SarvaAI never executes user code inside the FastAPI server or on the host.`}
+          description={
+            status.missing_env_vars.length > 0
+              ? `Configure ${status.missing_env_vars.join(", ")} in backend/.env and start docker-compose.sandbox.yml to enable code execution. SarvaAI never executes user code inside the FastAPI server or on the host.`
+              : "Isolated code execution is not currently configured on the server. SarvaAI never executes user code inside the FastAPI server or on the host."
+          }
         />
       )}
 

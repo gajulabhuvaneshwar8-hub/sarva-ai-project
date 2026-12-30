@@ -753,7 +753,8 @@ async def test_documents_missing_config_returns_503_and_marks_failed(
         headers={"Authorization": f"Bearer {tok}"},
     )
     assert rep.status_code == 503
-    assert "GEMINI_API_KEY" in rep.json()["error"]["message"]
+    assert rep.json()["error"]["message"] == "Document embedding service is not configured."
+    assert "backend/.env" not in rep.json()["error"]["message"]
 
 
 async def test_retrieve_relevant_chunks_filters_user_and_similarity() -> None:

@@ -311,7 +311,11 @@ export default function Documents() {
         <StatusBanner
           tone="warning"
           title="AI / Embedding API key not configured"
-          description={`Set ${config.missing_env_vars.join(", ")} in backend/.env to generate ${config.embedding_dimensions}-dimension embeddings (${config.embedding_model}) and answer questions. SarvaAI never fabricates extracted text, vectors, or citations.`}
+          description={
+            config.missing_env_vars.length > 0
+              ? `Set ${config.missing_env_vars.join(", ")} in backend/.env to generate ${config.embedding_dimensions}-dimension embeddings (${config.embedding_model}) and answer questions. SarvaAI never fabricates extracted text, vectors, or citations.`
+              : "Document embedding or AI answer generation is not currently configured on the server. SarvaAI never fabricates extracted text, vectors, or citations."
+          }
         />
       )}
 

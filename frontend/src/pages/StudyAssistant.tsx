@@ -165,7 +165,11 @@ export default function StudyAssistant() {
         <StatusBanner
           tone="warning"
           title="AI provider key not configured"
-          description={`Active provider "${status.provider}" requires ${status.missing_env_vars.join(", ")} in backend/.env. SarvaAI never displays mock study answers.`}
+          description={
+            status.missing_env_vars.length > 0
+              ? `Active provider "${status.provider}" requires ${status.missing_env_vars.join(", ")} in backend/.env. SarvaAI never displays mock study answers.`
+              : `Active provider "${status.provider}" is not currently configured on the server. SarvaAI never displays mock study answers.`
+          }
         />
       )}
 
