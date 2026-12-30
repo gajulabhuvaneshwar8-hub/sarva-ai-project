@@ -53,7 +53,9 @@ def _make_rlimit_preexec(timeout_s: int, mem_mb: int):
         import resource
 
         mem_bytes = mem_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_CPU, (timeout_s, timeout_s))
+        # Soft limit sends SIGXCPU at timeout_s (distinguishable from SIGKILL OOM);
+        # hard limit (+1s) remains as a backstop if user code ignores SIGXCPU.
+        resource.setrlimit(resource.RLIMIT_CPU, (timeout_s, timeout_s + 1))
         resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
         resource.setrlimit(resource.RLIMIT_FSIZE, (DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILE_BYTES))
         resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
@@ -105,8 +107,12 @@ def execute_python_isolated(
             stderr, err_trunc = _sanitize_output(raw_err, max_output_bytes)
             exit_code = proc.returncode
 
+            sigxcpu = getattr(signal, "SIGXCPU", None)
             if exit_code == 0:
                 status = "completed"
+            elif sigxcpu is not None and exit_code == -sigxcpu:
+                status = "timeout"
+                stderr = stderr or f"Execution exceeded timeout limit ({timeout_s}s)."
             elif "MemoryError" in stderr or exit_code == -9:
                 status = "memory_limit"
             elif "SyntaxError" in stderr:

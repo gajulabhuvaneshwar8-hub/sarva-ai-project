@@ -132,10 +132,13 @@ async def test_b5_production_hsts_cors_guard_and_preflight() -> None:
             create_app()
 
     good_prod = Settings(
+        _env_file=None,
         environment="production",
         cors_origins="https://app.sarvaai.example",
         supabase_url="https://example-project.supabase.co",
         supabase_jwt_secret="stage-b1-prod-test-secret-32-bytes!!",
+        database_url="postgresql+asyncpg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
+        database_sync_url="postgresql+psycopg://test_user:Synthetic-Prod-Pass-1!@db.sarvaai.example:5432/sarvaai",
     )
     with patch("app.main.get_settings", return_value=good_prod):
         prod_app = create_app()
@@ -319,7 +322,7 @@ def test_b21_shared_async_client_pooling_shutdown_and_loop_isolation() -> None:
     rate_limit.reset_rate_limit_state()
     assert rate_limit._shared_async_client is None
 
-    async def _use_and_close() -> tuple[int, int, int, bool, bool]:
+    async def _use_and_close() -> tuple[object, object, bool, bool]:
         c1 = rate_limit.get_shared_async_client(timeout_seconds=1.5)
         c2 = rate_limit.get_shared_async_client(timeout_seconds=2.5)
         assert c1 is c2
@@ -329,7 +332,6 @@ def test_b21_shared_async_client_pooling_shutdown_and_loop_isolation() -> None:
         keepalive = c1._transport._pool._max_keepalive_connections
         expiry = c1._transport._pool._keepalive_expiry
         assert (limits, keepalive, expiry) == (50, 20, 30.0)
-        client_id = id(c1)
 
         await rate_limit.async_close_rate_limit_client()
         closed_after_first = c1.is_closed
@@ -339,28 +341,26 @@ def test_b21_shared_async_client_pooling_shutdown_and_loop_isolation() -> None:
         c3 = rate_limit.get_shared_async_client(timeout_seconds=2.0)
         assert c3 is not c1
         assert not c3.is_closed
-        recreated_id = id(c3)
         await rate_limit.async_close_rate_limit_client()
-        return client_id, recreated_id, id(asyncio.get_running_loop()), closed_after_first, c3.is_closed
+        return c1, c3, closed_after_first, c3.is_closed
 
-    async def _probe_loop() -> tuple[int, int]:
+    async def _probe_loop() -> tuple[object, object]:
         c = rate_limit.get_shared_async_client()
         assert not c.is_closed
-        cid = id(c)
-        lid = id(asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
         await rate_limit.async_close_rate_limit_client()
-        return cid, lid
+        return c, loop
 
     try:
-        id1, id3, _, closed1, closed3 = asyncio.run(_use_and_close())
-        assert id1 != id3
+        c1, c3, closed1, closed3 = asyncio.run(_use_and_close())
+        assert c1 is not c3
         assert closed1 is True and closed3 is True
 
         # Second separate event loop must get a fresh open client with zero loop errors
-        cid_a, lid_a = asyncio.run(_probe_loop())
-        cid_b, lid_b = asyncio.run(_probe_loop())
-        assert cid_a != cid_b
-        assert lid_a != lid_b or cid_a != cid_b
+        client_a, loop_a = asyncio.run(_probe_loop())
+        client_b, loop_b = asyncio.run(_probe_loop())
+        assert client_a is not client_b
+        assert loop_a is not loop_b
     finally:
         rate_limit.reset_rate_limit_state()
 
