@@ -19,6 +19,7 @@ from app.api.exam_prep import router as exam_prep_router
 from app.api.health import router as health_router
 from app.api.research import router as research_router
 from app.api.study import router as study_router
+from app.api.vision import router as vision_router
 from app.api.weather import router as weather_router
 from app.api.workspace import router as workspace_router
 from app.config import get_settings
@@ -118,6 +119,7 @@ def create_app() -> FastAPI:
     app.include_router(code_router, prefix=settings.api_v1_prefix)
     app.include_router(documents_router, prefix=settings.api_v1_prefix)
     app.include_router(exam_prep_router, prefix=settings.api_v1_prefix)
+    app.include_router(vision_router, prefix=settings.api_v1_prefix)
     app.include_router(workspace_router, prefix=settings.api_v1_prefix)
 
     return app

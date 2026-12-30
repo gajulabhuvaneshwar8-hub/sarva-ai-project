@@ -34,6 +34,9 @@ import type {
   StudyStatusResponse,
   UserProfileResponse,
   UserProfileUpdate,
+  VisionAnalyzeResponse,
+  VisionMode,
+  VisionStatusResponse,
   WeatherForecastResponse,
   WeatherStatusResponse,
 } from "../types/api";
@@ -558,4 +561,54 @@ export function askDocumentsApi(
     body: JSON.stringify(payload),
     authToken,
   });
+}
+
+export function fetchVisionStatus(): Promise<VisionStatusResponse> {
+  return apiFetch<VisionStatusResponse>("/api/v1/vision/status");
+}
+
+export async function analyzeImageApi(
+  authToken: string,
+  payload: {
+    file: File;
+    mode: VisionMode;
+    language_preference: "both" | "en" | "te";
+    prompt?: string;
+  }
+): Promise<VisionAnalyzeResponse> {
+  const formData = new FormData();
+  formData.append("file", payload.file);
+  formData.append("mode", payload.mode);
+  formData.append("language_preference", payload.language_preference);
+  if (payload.prompt && payload.prompt.trim()) {
+    formData.append("prompt", payload.prompt.trim());
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/v1/vision/analyze`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${authToken}`,
+    },
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let message = `Image analysis failed with status ${response.status}`;
+    let code = "vision_error";
+    try {
+      const data = await response.json();
+      if (data?.error?.message) {
+        message = data.error.message;
+        code = data.error.code ?? code;
+      }
+    } catch {
+      // keep default
+    }
+    const retryHeader = response.headers.get("Retry-After");
+    const parsedRetry = retryHeader ? Number.parseInt(retryHeader, 10) : NaN;
+    const retryAfter = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
+    throw new ApiError(message, response.status, code, retryAfter);
+  }
+
+  return (await response.json()) as VisionAnalyzeResponse;
 }

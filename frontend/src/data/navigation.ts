@@ -4,6 +4,7 @@ import {
   Bookmark,
   CloudSun,
   Code2,
+  Eye,
   FileText,
   Globe,
   GraduationCap,
@@ -39,6 +40,14 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     icon: FileText,
     section: "tools",
     phase: "Phase 6",
+  },
+  {
+    id: "vision",
+    label: "Vision AI",
+    path: "/vision",
+    icon: Eye,
+    section: "tools",
+    phase: "Live",
   },
   {
     id: "study",
@@ -167,6 +176,15 @@ export const AI_FEATURE_CARDS: FeatureCardItem[] = [
     path: "/documents",
     icon: FileText,
     phase: "Phase 6",
+  },
+  {
+    id: "vision",
+    title: "Vision Assistant",
+    description: "Upload images for OCR text extraction, descriptions, and diagram study notes.",
+    teluguLabel: "చిత్రాల విశ్లేషణ",
+    path: "/vision",
+    icon: Eye,
+    phase: "Live",
   },
   {
     id: "agriculture",

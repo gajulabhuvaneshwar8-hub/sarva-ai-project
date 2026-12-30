@@ -1,1 +1,1 @@
-﻿
+"""Vision analysis service package."""

@@ -637,3 +637,33 @@ export interface DocumentChatResponse {
   statistical_error?: string | null;
   multiple_documents_note?: string | null;
 }
+
+export type VisionMode = "describe" | "ocr" | "study_notes" | "analyze";
+
+export interface VisionStatusResponse {
+  configured: boolean;
+  provider: string;
+  model: string;
+  supported_extensions: string[];
+  supported_modes: VisionMode[];
+  max_image_size_mb: number;
+  missing_env_vars: string[];
+}
+
+export interface VisionAnalyzeResponse {
+  mode: VisionMode;
+  language_preference: "both" | "en" | "te";
+  mime_type: string;
+  size_bytes: number;
+  prompt: string;
+  sections: {
+    english?: string | null;
+    telugu?: string | null;
+    additional?: string | null;
+  };
+  plain_text: string;
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}

@@ -14,6 +14,7 @@ import ResetPassword from "./pages/ResetPassword";
 import Chat from "./pages/Chat";
 import Documents from "./pages/Documents";
 import StudyAssistant from "./pages/StudyAssistant";
+import Vision from "./pages/Vision";
 import ExamPrep from "./pages/ExamPrep";
 import Agriculture from "./pages/Agriculture";
 import Weather from "./pages/Weather";
@@ -55,6 +56,14 @@ export default function App() {
                       element={
                         <ProtectedRoute>
                           <Documents />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/vision"
+                      element={
+                        <ProtectedRoute>
+                          <Vision />
                         </ProtectedRoute>
                       }
                     />
