@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
@@ -6,25 +7,35 @@ import { ToastProvider } from "./contexts/ToastContext";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
 import { AppLayout } from "./components/layout/AppLayout";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
+import { LoadingSkeleton } from "./components/common/StateViews";
 import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
-import Chat from "./pages/Chat";
-import Documents from "./pages/Documents";
-import StudyAssistant from "./pages/StudyAssistant";
-import Vision from "./pages/Vision";
-import Voice from "./pages/Voice";
-import ExamPrep from "./pages/ExamPrep";
-import Agriculture from "./pages/Agriculture";
-import Weather from "./pages/Weather";
-import DataAnalysis from "./pages/DataAnalysis";
-import Research from "./pages/Research";
-import Astrology from "./pages/Astrology";
-import Coding from "./pages/Coding";
-import SavedAnswers from "./pages/SavedAnswers";
-import Settings from "./pages/Settings";
+
+const Chat = lazy(() => import("./pages/Chat"));
+const Documents = lazy(() => import("./pages/Documents"));
+const StudyAssistant = lazy(() => import("./pages/StudyAssistant"));
+const Vision = lazy(() => import("./pages/Vision"));
+const Voice = lazy(() => import("./pages/Voice"));
+const ExamPrep = lazy(() => import("./pages/ExamPrep"));
+const Agriculture = lazy(() => import("./pages/Agriculture"));
+const Weather = lazy(() => import("./pages/Weather"));
+const DataAnalysis = lazy(() => import("./pages/DataAnalysis"));
+const Research = lazy(() => import("./pages/Research"));
+const Astrology = lazy(() => import("./pages/Astrology"));
+const Coding = lazy(() => import("./pages/Coding"));
+const SavedAnswers = lazy(() => import("./pages/SavedAnswers"));
+const Settings = lazy(() => import("./pages/Settings"));
+
+function RouteFallback() {
+  return (
+    <div className="py-6">
+      <LoadingSkeleton lines={5} />
+    </div>
+  );
+}
 
 export default function App() {
   return (
@@ -35,7 +46,8 @@ export default function App() {
             <WorkspaceProvider>
               <BrowserRouter>
                 <AppLayout>
-                  <Routes>
+                  <Suspense fallback={<RouteFallback />}>
+                    <Routes>
                     {/* Public routes */}
                     <Route path="/" element={<Dashboard />} />
                     <Route path="/login" element={<Login />} />
@@ -157,7 +169,8 @@ export default function App() {
                       }
                     />
                     <Route path="*" element={<Navigate to="/" replace />} />
-                  </Routes>
+                    </Routes>
+                  </Suspense>
                 </AppLayout>
               </BrowserRouter>
             </WorkspaceProvider>
