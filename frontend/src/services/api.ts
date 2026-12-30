@@ -37,6 +37,9 @@ import type {
   VisionAnalyzeResponse,
   VisionMode,
   VisionStatusResponse,
+  VoiceMode,
+  VoiceProcessResponse,
+  VoiceStatusResponse,
   WeatherForecastResponse,
   WeatherStatusResponse,
 } from "../types/api";
@@ -611,4 +614,54 @@ export async function analyzeImageApi(
   }
 
   return (await response.json()) as VisionAnalyzeResponse;
+}
+
+export function fetchVoiceStatus(): Promise<VoiceStatusResponse> {
+  return apiFetch<VoiceStatusResponse>("/api/v1/voice/status");
+}
+
+export async function processVoiceAudioApi(
+  authToken: string,
+  payload: {
+    file: File;
+    mode: VoiceMode;
+    language_preference: "both" | "en" | "te";
+    prompt?: string;
+  }
+): Promise<VoiceProcessResponse> {
+  const formData = new FormData();
+  formData.append("file", payload.file);
+  formData.append("mode", payload.mode);
+  formData.append("language_preference", payload.language_preference);
+  if (payload.prompt && payload.prompt.trim()) {
+    formData.append("prompt", payload.prompt.trim());
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/v1/voice/transcribe-and-respond`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${authToken}`,
+    },
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let message = `Voice processing failed with status ${response.status}`;
+    let code = "voice_error";
+    try {
+      const data = await response.json();
+      if (data?.error?.message) {
+        message = data.error.message;
+        code = data.error.code ?? code;
+      }
+    } catch {
+      // keep default
+    }
+    const retryHeader = response.headers.get("Retry-After");
+    const parsedRetry = retryHeader ? Number.parseInt(retryHeader, 10) : NaN;
+    const retryAfter = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
+    throw new ApiError(message, response.status, code, retryAfter);
+  }
+
+  return (await response.json()) as VoiceProcessResponse;
 }

@@ -15,6 +15,7 @@ import Chat from "./pages/Chat";
 import Documents from "./pages/Documents";
 import StudyAssistant from "./pages/StudyAssistant";
 import Vision from "./pages/Vision";
+import Voice from "./pages/Voice";
 import ExamPrep from "./pages/ExamPrep";
 import Agriculture from "./pages/Agriculture";
 import Weather from "./pages/Weather";
@@ -64,6 +65,14 @@ export default function App() {
                       element={
                         <ProtectedRoute>
                           <Vision />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/voice"
+                      element={
+                        <ProtectedRoute>
+                          <Voice />
                         </ProtectedRoute>
                       }
                     />

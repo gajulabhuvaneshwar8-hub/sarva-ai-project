@@ -667,3 +667,33 @@ export interface VisionAnalyzeResponse {
   tokens_used: number | null;
   latency_ms: number;
 }
+
+export type VoiceMode = "respond" | "transcribe";
+
+export interface VoiceStatusResponse {
+  configured: boolean;
+  provider: string;
+  model: string;
+  supported_extensions: string[];
+  supported_modes: VoiceMode[];
+  max_audio_size_mb: number;
+  missing_env_vars: string[];
+}
+
+export interface VoiceProcessResponse {
+  mode: VoiceMode;
+  language_preference: "both" | "en" | "te";
+  mime_type: string;
+  size_bytes: number;
+  transcript: string;
+  sections: {
+    english?: string | null;
+    telugu?: string | null;
+    additional?: string | null;
+  };
+  plain_text: string;
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
