@@ -136,13 +136,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs these checks automatically on e
 
 ## Security & Production Notes
 
-- **Dependency split:** Production builds install only runtime packages from [backend/requirements.txt](backend/requirements.txt); test tooling (`pytest`, `pytest-asyncio`) lives in [backend/requirements-dev.txt](backend/requirements-dev.txt).
-- **Remaining network-host deployment steps:**
-  - Generate and commit a cross-platform hashed lockfile from a network-enabled host:
-    ```bash
-    uv pip compile --universal --python-version 3.12 --generate-hashes backend/requirements.txt -o backend/requirements.lock
-    ```
-  - Run `docker compose config` and container builds/smoke checks for `backend/Dockerfile` and `sandbox_service/Dockerfile` (and pin base image digests if required by your release policy).
+- **Dependency split & lockfile:** Production builds install only hash-verified runtime packages from [backend/requirements.lock](backend/requirements.lock) (`56` packages, generated from [backend/requirements.txt](backend/requirements.txt) via `uv pip compile --universal --python-version 3.12 --generate-hashes backend/requirements.txt -o backend/requirements.lock`); test tooling (`pytest`, `pytest-asyncio`) lives in [backend/requirements-dev.txt](backend/requirements-dev.txt).
+- **Verified Docker builds (Phase 15):** Both `backend/Dockerfile` and `sandbox_service/Dockerfile` pin `python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76`, include `.dockerignore` files, and passed ephemeral smoke tests:
+  - `sarvaai-backend:local` (`645MB`, non-root `uid=10001(sarvaai)`, `GET /api/v1/health` HTTP `200`).
+  - `sarvaai-sandbox:local` (`178MB`, non-root `uid=10002(sandbox)`, `--read-only` / `--cap-drop ALL` / `no-new-privileges`, `GET /health` HTTP `200`, unauthenticated `POST /execute` HTTP `401`, authenticated exec HTTP `200`, live Linux `SIGXCPU` timeout check `status="timeout"`).
 - **Health vs. Readiness:**
   - `/api/v1/health` reports process liveness only.
   - `/api/v1/health/ready` runs a bounded, single-flight database connectivity check and verifies required production Redis rate-limit configuration, returning HTTP `503` when unavailable.
@@ -170,4 +167,4 @@ Never commit `.env` files, API keys, JWTs, or database passwords.
 12. Traditional astrology assistant — Complete
 13. Voice assistant — Complete
 14. Secure coding assistant & sandbox — Complete
-15. CI, security hardening & deployment readiness — CI & Stages A/B1–B5 complete; lockfile & Docker host verification pending
+15. CI, security hardening & deployment readiness — Complete (CI, Stages A/B1–B5, hashed lockfile, digest-pinned Dockerfiles & smoke tests verified)
