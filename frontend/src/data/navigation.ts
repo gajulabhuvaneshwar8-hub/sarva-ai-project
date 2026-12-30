@@ -112,7 +112,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     path: "/astrology",
     icon: Stars,
     section: "tools",
-    phase: "Phase 12",
+    phase: "Live",
   },
   {
     id: "coding",
@@ -247,7 +247,7 @@ export const AI_FEATURE_CARDS: FeatureCardItem[] = [
     teluguLabel: "సాంప్రదాయ జ్యోతిష్యం",
     path: "/astrology",
     icon: Stars,
-    phase: "Phase 12",
+    phase: "Live",
   },
   {
     id: "coding",

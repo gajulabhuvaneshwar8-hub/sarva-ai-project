@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.agriculture import router as agriculture_router
 from app.api.analytics import router as analytics_router
+from app.api.astrology import router as astrology_router
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.code import router as code_router
@@ -116,6 +117,7 @@ def create_app() -> FastAPI:
     app.include_router(study_router, prefix=settings.api_v1_prefix)
     app.include_router(weather_router, prefix=settings.api_v1_prefix)
     app.include_router(agriculture_router, prefix=settings.api_v1_prefix)
+    app.include_router(astrology_router, prefix=settings.api_v1_prefix)
     app.include_router(analytics_router, prefix=settings.api_v1_prefix)
     app.include_router(code_router, prefix=settings.api_v1_prefix)
     app.include_router(documents_router, prefix=settings.api_v1_prefix)

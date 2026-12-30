@@ -697,3 +697,50 @@ export interface VoiceProcessResponse {
   tokens_used: number | null;
   latency_ms: number;
 }
+
+export type AstrologyMode = "daily_horoscope" | "birth_chart" | "compatibility" | "ask";
+
+export interface ZodiacSignInfo {
+  id: string;
+  english: string;
+  vedic: string;
+  telugu: string;
+}
+
+export interface AstrologyStatusResponse {
+  configured: boolean;
+  provider: string;
+  model: string;
+  supported_modes: AstrologyMode[];
+  zodiac_signs: ZodiacSignInfo[];
+  missing_env_vars: string[];
+}
+
+export interface AstrologyReadingRequest {
+  mode: AstrologyMode;
+  language_preference: "both" | "en" | "te";
+  sign?: string | null;
+  partner_sign?: string | null;
+  name?: string | null;
+  birth_date?: string | null;
+  birth_time?: string | null;
+  birth_place?: string | null;
+  question?: string | null;
+}
+
+export interface AstrologyReadingResponse {
+  mode: AstrologyMode;
+  language_preference: "both" | "en" | "te";
+  subject_label: string;
+  disclaimer: string;
+  sections: {
+    english?: string | null;
+    telugu?: string | null;
+    additional?: string | null;
+  };
+  plain_text: string;
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}

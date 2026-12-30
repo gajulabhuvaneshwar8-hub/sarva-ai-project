@@ -3,6 +3,9 @@ import type {
   AgricultureAskResponse,
   AgricultureStatusResponse,
   AnalyticsStatusResponse,
+  AstrologyReadingRequest,
+  AstrologyReadingResponse,
+  AstrologyStatusResponse,
   AuthStatusResponse,
   ChartDataResponse,
   ChartType,
@@ -664,4 +667,19 @@ export async function processVoiceAudioApi(
   }
 
   return (await response.json()) as VoiceProcessResponse;
+}
+
+export function fetchAstrologyStatus(): Promise<AstrologyStatusResponse> {
+  return apiFetch<AstrologyStatusResponse>("/api/v1/astrology/status");
+}
+
+export function generateAstrologyReadingApi(
+  authToken: string,
+  payload: AstrologyReadingRequest
+): Promise<AstrologyReadingResponse> {
+  return apiFetch<AstrologyReadingResponse>("/api/v1/astrology/reading", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    authToken,
+  });
 }
