@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
+  Camera,
   Check,
   Copy,
   Eye,
@@ -22,6 +23,7 @@ import type {
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
+import { CameraCapture } from "../components/vision/CameraCapture";
 import {
   EmptyState,
   ErrorState,
@@ -75,6 +77,7 @@ export default function Vision() {
   const [status, setStatus] = useState<VisionStatusResponse | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [mode, setMode] = useState<VisionMode>("describe");
   const [prompt, setPrompt] = useState("");
   const [result, setResult] = useState<VisionAnalyzeResponse | null>(null);
@@ -113,6 +116,24 @@ export default function Vision() {
     }
   };
 
+  const applySelectedFile = (selected: File) => {
+    setValidationError(null);
+    setApiError(null);
+    setResult(null);
+    setFile(selected);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(selected);
+    });
+  };
+
+  const handleCameraCapture = (captured: File) => {
+    applySelectedFile(captured);
+    setCameraOpen(false);
+    // Suggest Study Notes & Diagrams for snapped textbook pages/whiteboards without overriding explicit modes.
+    setMode((prev) => (prev === "describe" ? "study_notes" : prev));
+  };
+
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
     if (!selected) return;
@@ -142,14 +163,7 @@ export default function Vision() {
       return;
     }
 
-    setValidationError(null);
-    setApiError(null);
-    setResult(null);
-    setFile(selected);
-    setPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(selected);
-    });
+    applySelectedFile(selected);
   };
 
   const runAnalyze = async () => {
@@ -245,7 +259,16 @@ export default function Vision() {
               Image Upload (PNG, JPG, JPEG, WebP · max {maxSizeMb} MB)
             </label>
 
-            {previewUrl && file ? (
+            {cameraOpen ? (
+              <CameraCapture
+                maxBytes={maxBytes}
+                maxSizeMb={maxSizeMb}
+                autoStart
+                disabled={loading}
+                onCapture={handleCameraCapture}
+                onClose={() => setCameraOpen(false)}
+              />
+            ) : previewUrl && file ? (
               <div className="relative overflow-hidden rounded-xl border border-surface-border bg-surface-bg p-3">
                 <img
                   src={previewUrl}
@@ -256,29 +279,50 @@ export default function Vision() {
                   <span className="truncate font-medium text-ink-primary">
                     {file.name} ({formatBytes(file.size)})
                   </span>
-                  <button
-                    type="button"
-                    onClick={clearSelection}
-                    className="inline-flex items-center gap-1 rounded-lg border border-surface-border px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Remove
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCameraOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-surface-border px-2.5 py-1.5 text-xs font-medium text-brand-primary transition-colors hover:bg-brand-soft"
+                    >
+                      <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                      Use Camera
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearSelection}
+                      className="inline-flex items-center gap-1 rounded-lg border border-surface-border px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Remove
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
-              <label
-                htmlFor="vision-file-input"
-                className="flex min-h-[200px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-surface-border bg-surface-bg p-6 text-center transition-colors hover:border-brand-primary hover:bg-brand-soft/40"
-              >
-                <Upload className="h-7 w-7 text-brand-primary" aria-hidden="true" />
-                <p className="text-sm font-medium text-ink-primary">
-                  Click to choose an image
-                </p>
-                <p className="text-xs text-ink-secondary">
-                  Supported: PNG, JPG, JPEG, WebP · Processed securely in memory
-                </p>
-              </label>
+              <div className="space-y-2.5">
+                <label
+                  htmlFor="vision-file-input"
+                  className="flex min-h-[180px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-surface-border bg-surface-bg p-6 text-center transition-colors hover:border-brand-primary hover:bg-brand-soft/40"
+                >
+                  <Upload className="h-7 w-7 text-brand-primary" aria-hidden="true" />
+                  <p className="text-sm font-medium text-ink-primary">
+                    Click to choose an image
+                  </p>
+                  <p className="text-xs text-ink-secondary">
+                    Supported: PNG, JPG, JPEG, WebP · Processed securely in memory
+                  </p>
+                </label>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => setCameraOpen(true)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-primary bg-brand-soft px-4 py-2.5 text-sm font-semibold text-brand-primary transition-colors hover:bg-brand-primary hover:text-white disabled:opacity-60"
+                >
+                  <Camera className="h-4 w-4" aria-hidden="true" />
+                  Use Camera
+                </button>
+              </div>
             )}
 
             <input
