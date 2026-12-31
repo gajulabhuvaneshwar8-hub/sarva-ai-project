@@ -226,9 +226,9 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       {/* Desktop persistent sidebar */}
       <aside
         aria-label="Workspace sidebar"
-        className="relative z-20 hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col border-r border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-white/5 dark:bg-[#0B1120]/70 sticky top-0 h-dvh"
+        className="relative z-20 hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col border-r border-zinc-200 bg-white/90 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/90 sticky top-0 h-dvh"
       >
-        <div className="flex h-16 items-center border-b border-slate-200/70 px-4 dark:border-white/5">
+        <div className="flex h-16 items-center border-b border-zinc-200 px-4 dark:border-zinc-800/80">
           <NavLink to="/" aria-label="SarvaAI Home">
             <SarvaLogo showTagline compact />
           </NavLink>
@@ -255,8 +255,8 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
           }
         }}
       >
-        <div className="flex h-full flex-col bg-white/95 backdrop-blur-md dark:bg-[#0B1120]/95">
-          <div className="flex h-16 items-center justify-between border-b border-slate-200/70 px-4 dark:border-white/5">
+        <div className="flex h-full flex-col bg-white/95 backdrop-blur-md dark:bg-zinc-950/95">
+          <div className="flex h-16 items-center justify-between border-b border-zinc-200 px-4 dark:border-zinc-800/80">
             <NavLink to="/" onClick={onCloseMobile} aria-label="SarvaAI Home">
               <SarvaLogo compact />
             </NavLink>

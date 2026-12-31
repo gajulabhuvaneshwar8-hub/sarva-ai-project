@@ -27,7 +27,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="relative flex min-h-dvh bg-transparent text-ink-primary">
-      <div className="sarva-ambient-bg" aria-hidden="true" />
+      <div className="sarva-grid-bg" aria-hidden="true" />
 
       <a href="#main-content" className="skip-link visually-hidden">
         Skip to main content
@@ -43,7 +43,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         />
 
         {/* Mobile language switcher bar */}
-        <div className="flex items-center justify-between border-b border-slate-200/70 bg-white/75 px-4 py-2 backdrop-blur-md dark:border-white/5 dark:bg-[#0B1120]/70 sm:hidden">
+        <div className="flex items-center justify-between border-b border-zinc-200 bg-white/90 px-4 py-2 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/90 sm:hidden">
           <span className="text-xs font-medium text-ink-secondary">Language</span>
           <LanguageSelector value={language} onChange={setLanguage} size="sm" />
         </div>

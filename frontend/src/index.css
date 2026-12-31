@@ -4,17 +4,17 @@
 
 :root {
   color-scheme: light dark;
-  --color-bg: #F8FAFC;
+  --color-bg: #FAFAFA;
   --color-card: #FFFFFF;
-  --color-surface-subtle: #F1F5F9;
-  --color-border: #E2E8F0;
-  --color-text: #0F172A;
-  --color-text-secondary: #64748B;
+  --color-surface-subtle: #F4F4F5;
+  --color-border: #E4E4E7;
+  --color-text: #09090B;
+  --color-text-secondary: #52525B;
   --color-brand: #2563EB;
   --color-brand-hover: #1D4ED8;
   --color-brand-soft: #EFF6FF;
-  --color-scrollbar-track: #F1F5F9;
-  --color-scrollbar-thumb: #94A3B8;
+  --color-scrollbar-track: #F4F4F5;
+  --color-scrollbar-thumb: #A1A1AA;
   accent-color: var(--color-brand);
   scrollbar-color: var(--color-scrollbar-thumb) var(--color-scrollbar-track);
 }
@@ -28,17 +28,17 @@
 }
 
 .dark {
-  --color-bg: #070B14;
-  --color-card: #111827;
-  --color-surface-subtle: #1E293B;
-  --color-border: #1F2937;
-  --color-text: #F8FAFC;
-  --color-text-secondary: #94A3B8;
+  --color-bg: #09090B;
+  --color-card: #111113;
+  --color-surface-subtle: #18181B;
+  --color-border: #27272A;
+  --color-text: #F4F4F5;
+  --color-text-secondary: #A1A1AA;
   --color-brand: #3B82F6;
   --color-brand-hover: #2563EB;
   --color-brand-soft: rgba(59, 130, 246, 0.14);
-  --color-scrollbar-track: #0F172A;
-  --color-scrollbar-thumb: #475569;
+  --color-scrollbar-track: #09090B;
+  --color-scrollbar-thumb: #3F3F46;
 }
 
 html,
@@ -50,44 +50,30 @@ body {
   min-height: 100%;
 }
 
-/* Subtle layered ambient background (static, non-interactive) */
-.sarva-ambient-bg {
+/* Crisp monochrome architectural grid background (static, non-interactive) */
+.sarva-grid-bg {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background-color: #F8FAFC;
+  background-color: #FAFAFA;
   background-image:
-    radial-gradient(ellipse 72% 48% at 54% -8%, rgba(59, 130, 246, 0.10), transparent 68%),
-    radial-gradient(ellipse 52% 40% at 88% 18%, rgba(99, 102, 241, 0.08), transparent 66%),
-    radial-gradient(ellipse 48% 36% at 14% 82%, rgba(6, 182, 212, 0.07), transparent 68%);
+    linear-gradient(to right, rgba(0, 0, 0, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 30%, #000 22%, transparent 88%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 30%, #000 22%, transparent 88%);
 }
 
-.sarva-ambient-bg::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(rgba(15, 23, 42, 0.28) 1px, transparent 1px);
-  background-size: 24px 24px;
-  opacity: 0.04;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 18%, transparent 82%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 18%, transparent 82%);
-}
-
-.dark .sarva-ambient-bg {
-  background-color: #070B14;
+.dark .sarva-grid-bg {
+  background-color: #09090B;
   background-image:
-    radial-gradient(ellipse 70% 48% at 54% -8%, rgba(99, 102, 241, 0.15), transparent 68%),
-    radial-gradient(ellipse 56% 42% at 50% 10%, rgba(59, 130, 246, 0.11), transparent 70%),
-    radial-gradient(ellipse 44% 38% at 92% 76%, rgba(6, 182, 212, 0.10), transparent 68%);
-}
-
-.dark .sarva-ambient-bg::after {
-  background-image: radial-gradient(rgba(226, 232, 240, 0.45) 1px, transparent 1px);
-  background-size: 24px 24px;
-  opacity: 0.045;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 18%, transparent 82%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 18%, transparent 82%);
+    radial-gradient(ellipse 65% 40% at 50% -6%, rgba(255, 255, 255, 0.03), transparent 70%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 48px 48px, 48px 48px;
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 30%, #000 22%, transparent 88%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 30%, #000 22%, transparent 88%);
 }
 
 /* Native accessible focus indicators */
