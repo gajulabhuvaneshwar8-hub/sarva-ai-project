@@ -126,10 +126,10 @@ export function ChatComposer({
       }}
       onDragLeave={() => setIsDragging(false)}
       onDrop={handleDrop}
-      className={`rounded-2xl border bg-surface-card transition-shadow ${
+      className={`rounded-2xl border bg-white/85 backdrop-blur-sm transition-all dark:bg-[#111827]/75 ${
         isDragging
           ? "border-brand-primary ring-2 ring-brand-primary/20 shadow-md"
-          : "border-surface-border shadow-sm focus-within:border-brand-primary/60 focus-within:shadow-md"
+          : "border-slate-200/80 shadow-sm hover:border-blue-400/45 focus-within:border-brand-primary/60 focus-within:shadow-[0_0_0_3px_rgba(59,130,246,0.12)] dark:border-white/10 dark:hover:border-indigo-400/35 dark:focus-within:border-indigo-400/60 dark:focus-within:shadow-[0_0_0_3px_rgba(99,102,241,0.18)]"
       }`}
     >
       <label htmlFor={inputId} className="visually-hidden">

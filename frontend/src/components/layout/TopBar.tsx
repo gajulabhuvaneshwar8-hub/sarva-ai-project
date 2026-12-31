@@ -14,7 +14,7 @@ export function TopBar({ mobileOpen, onOpenMobile, pageLabel }: TopBarProps) {
   const { language, setLanguage, contextPanelOpen, toggleContextPanel } = usePreferences();
 
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-surface-border bg-surface-card px-4 sm:px-6">
+    <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200/70 bg-white/75 px-4 backdrop-blur-md dark:border-white/5 dark:bg-[#0B1120]/70 sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"

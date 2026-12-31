@@ -26,14 +26,16 @@ export function AppLayout({ children }: { children: ReactNode }) {
     (location.pathname.startsWith("/chat") ? "Chat" : (activeNav?.label ?? "SarvaAI"));
 
   return (
-    <div className="flex min-h-dvh bg-surface-bg text-ink-primary">
+    <div className="relative flex min-h-dvh bg-transparent text-ink-primary">
+      <div className="sarva-ambient-bg" aria-hidden="true" />
+
       <a href="#main-content" className="skip-link visually-hidden">
         Skip to main content
       </a>
 
       <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <TopBar
           mobileOpen={mobileOpen}
           onOpenMobile={() => setMobileOpen(true)}
@@ -41,7 +43,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         />
 
         {/* Mobile language switcher bar */}
-        <div className="flex items-center justify-between border-b border-surface-border bg-surface-card px-4 py-2 sm:hidden">
+        <div className="flex items-center justify-between border-b border-slate-200/70 bg-white/75 px-4 py-2 backdrop-blur-md dark:border-white/5 dark:bg-[#0B1120]/70 sm:hidden">
           <span className="text-xs font-medium text-ink-secondary">Language</span>
           <LanguageSelector value={language} onChange={setLanguage} size="sm" />
         </div>
