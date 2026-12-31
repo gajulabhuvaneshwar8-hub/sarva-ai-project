@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
   Bookmark,
   BookOpenCheck,
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   Copy,
@@ -58,6 +59,7 @@ import type {
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
+import { SnapToQuiz } from "../components/exam/SnapToQuiz";
 import {
   EmptyState,
   ErrorState,
@@ -65,7 +67,7 @@ import {
   StatusBanner,
 } from "../components/common/StateViews";
 
-type TabId = "overview" | "materials" | "questions" | "mock" | "progress";
+type TabId = "overview" | "materials" | "questions" | "mock" | "progress" | "snap";
 
 const QUESTION_TYPES: Array<{ value: ExamQuestionType; label: string }> = [
   { value: "important", label: "Important Questions" },
@@ -485,6 +487,7 @@ export default function ExamPrep() {
             { id: "questions", label: "Question Banks", icon: FileText },
             { id: "mock", label: "Mock Tests", icon: ClipboardCheck },
             { id: "progress", label: "Saved & Progress", icon: Bookmark },
+            { id: "snap", label: "Snap-to-Quiz", icon: Camera },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -506,6 +509,8 @@ export default function ExamPrep() {
       </div>
 
       {/* TAB 1: DASHBOARD */}
+      {tab === "snap" && <SnapToQuiz />}
+
       {tab === "overview" && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-surface-border bg-surface-card p-6 shadow-sm">
