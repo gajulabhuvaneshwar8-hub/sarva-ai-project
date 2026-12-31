@@ -10,9 +10,10 @@
   --color-border: #E4E4E7;
   --color-text: #09090B;
   --color-text-secondary: #52525B;
-  --color-brand: #2563EB;
-  --color-brand-hover: #1D4ED8;
-  --color-brand-soft: #EFF6FF;
+  --color-brand: #09090B;
+  --color-brand-hover: #27272A;
+  --color-brand-soft: #F4F4F5;
+  --color-brand-foreground: #FFFFFF;
   --color-scrollbar-track: #F4F4F5;
   --color-scrollbar-thumb: #A1A1AA;
   accent-color: var(--color-brand);
@@ -34,9 +35,10 @@
   --color-border: #27272A;
   --color-text: #F4F4F5;
   --color-text-secondary: #A1A1AA;
-  --color-brand: #3B82F6;
-  --color-brand-hover: #2563EB;
-  --color-brand-soft: rgba(59, 130, 246, 0.14);
+  --color-brand: #FFFFFF;
+  --color-brand-hover: #E4E4E7;
+  --color-brand-soft: rgba(255, 255, 255, 0.08);
+  --color-brand-foreground: #09090B;
   --color-scrollbar-track: #09090B;
   --color-scrollbar-thumb: #3F3F46;
 }
@@ -103,7 +105,7 @@ body {
   z-index: 60;
   border-radius: 0.5rem;
   background-color: var(--color-brand);
-  color: #FFFFFF;
+  color: var(--color-brand-foreground);
   padding: 0.625rem 1rem;
   font-size: 0.875rem;
   font-weight: 600;
@@ -174,6 +176,27 @@ dialog.sarva-drawer::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   .streaming-cursor {
+    animation: none;
+  }
+}
+
+/* Subtle slow rotation for the Sudarshana Chakra brand mark */
+@keyframes chakra-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-chakra-slow {
+  animation: chakra-spin 20s linear infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-chakra-slow {
     animation: none;
   }
 }
