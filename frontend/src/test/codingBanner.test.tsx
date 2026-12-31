@@ -10,10 +10,15 @@ vi.mock("../contexts/AuthContext", () => ({
   useAuth: () => ({ accessToken: "test-token" }),
 }));
 
+vi.mock("../contexts/PreferencesContext", () => ({
+  usePreferences: () => ({ language: "en", setLanguage: vi.fn() }),
+}));
+
 vi.mock("../services/api", () => ({
   fetchCodeStatus: () => mockFetchCodeStatus(),
   validateCodeApi: vi.fn(),
   executeCodeApi: vi.fn(),
+  convertCodeApi: vi.fn(),
 }));
 
 const baseStatus: CodeStatusResponse = {

@@ -453,3 +453,128 @@ def test_sandbox_handler_drain_timeout_returns_without_sending_response() -> Non
     finally:
         server.shutdown()
         server.server_close()
+
+
+async def test_code_convert_valid_same_language_empty_unauth_and_unconfigured(
+    async_client: AsyncClient,
+) -> None:
+    import json
+    from app.api.code import get_code_llm_provider
+    from app.services.ai.providers import LLMProvider, LLMResult
+
+    class _FakeLLM(LLMProvider):
+        provider_name = "gemini"
+        model_name = "gemini-3.5-flash-lite"
+
+        def __init__(self, configured: bool = True, reply_text: str = "") -> None:
+            self._configured = configured
+            self._reply_text = reply_text
+
+        def is_configured(self) -> bool:
+            return self._configured
+
+        async def generate(self, *, system_prompt: str, history: list, user_message: str) -> LLMResult:
+            return LLMResult(
+                text=self._reply_text,
+                provider=self.provider_name,
+                model=self.model_name,
+                prompt_tokens=10,
+                completion_tokens=20,
+                total_tokens=30,
+                latency_ms=42,
+            )
+
+        async def stream(self, *, system_prompt: str, history: list, user_message: str):
+            yield ""
+
+    app.dependency_overrides[get_settings] = lambda: _settings()
+
+    # Unauthenticated request -> 401
+    unauth = await async_client.post(
+        "/api/v1/code/convert",
+        json={
+            "source_language": "python",
+            "target_language": "javascript",
+            "code": "print(1)",
+        },
+    )
+    assert unauth.status_code == 401
+
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    # Unconfigured AI provider -> 503
+    app.dependency_overrides[get_code_llm_provider] = lambda: _FakeLLM(configured=False)
+    unconf = await async_client.post(
+        "/api/v1/code/convert",
+        headers=headers,
+        json={
+            "source_language": "python",
+            "target_language": "javascript",
+            "code": "print(1)",
+        },
+    )
+    assert unconf.status_code == 503
+    assert "backend/.env" not in unconf.json()["error"]["message"]
+
+    # Valid mocked conversion (also strips accidental markdown fences around converted_code)
+    mock_payload = json.dumps(
+        {
+            "converted_code": "```javascript\nconsole.log('hi');\n```",
+            "notes": ["Replaced Python print() with JavaScript console.log()."],
+            "warnings": [],
+        }
+    )
+    app.dependency_overrides[get_code_llm_provider] = lambda: _FakeLLM(
+        configured=True, reply_text=mock_payload
+    )
+
+    same_lang = await async_client.post(
+        "/api/v1/code/convert",
+        headers=headers,
+        json={
+            "source_language": "python",
+            "target_language": "python",
+            "code": "print(1)",
+        },
+    )
+    assert same_lang.status_code == 400
+
+    empty_code = await async_client.post(
+        "/api/v1/code/convert",
+        headers=headers,
+        json={
+            "source_language": "python",
+            "target_language": "java",
+            "code": "   ",
+        },
+    )
+    assert empty_code.status_code == 400
+
+    oversized = await async_client.post(
+        "/api/v1/code/convert",
+        headers=headers,
+        json={
+            "source_language": "python",
+            "target_language": "java",
+            "code": "x" * 40_000,
+        },
+    )
+    assert oversized.status_code == 413
+
+    ok = await async_client.post(
+        "/api/v1/code/convert",
+        headers=headers,
+        json={
+            "source_language": "python",
+            "target_language": "javascript",
+            "code": "print('hi')",
+            "language_preference": "en",
+        },
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["source_language"] == "python"
+    assert body["target_language"] == "javascript"
+    assert body["converted_code"] == "console.log('hi');"
+    assert body["notes"] == ["Replaced Python print() with JavaScript console.log()."]
+    assert body["warnings"] == []

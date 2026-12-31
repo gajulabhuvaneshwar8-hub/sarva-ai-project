@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  ArrowRightLeft,
+  Check,
   CheckCircle2,
   Code2,
+  Copy,
   Loader2,
   MessageSquare,
   Play,
@@ -12,9 +15,16 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
+import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { executeCodeApi, fetchCodeStatus, validateCodeApi } from "../services/api";
+import {
+  convertCodeApi,
+  executeCodeApi,
+  fetchCodeStatus,
+  validateCodeApi,
+} from "../services/api";
 import type {
+  CodeConvertResponse,
   CodeExecuteResponse,
   CodeStatusResponse,
   CodeValidateResponse,
@@ -36,14 +46,20 @@ export default function Coding() {
   useDocumentTitle("Coding Assistant");
   const navigate = useNavigate();
   const { accessToken } = useAuth();
+  const { language } = usePreferences();
 
   const [selectedLang, setSelectedLang] = useState("python");
+  const [targetLang, setTargetLang] = useState("javascript");
+  const [noteLang, setNoteLang] = useState<"en" | "te">(language === "te" ? "te" : "en");
   const [code, setCode] = useState('print("Hello from SarvaAI sandbox")');
   const [status, setStatus] = useState<CodeStatusResponse | null>(null);
   const [validation, setValidation] = useState<CodeValidateResponse | null>(null);
   const [execution, setExecution] = useState<CodeExecuteResponse | null>(null);
+  const [conversion, setConversion] = useState<CodeConvertResponse | null>(null);
   const [validating, setValidating] = useState(false);
   const [running, setRunning] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const [copiedConverted, setCopiedConverted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -106,6 +122,48 @@ export default function Coding() {
     const prompt = `Explain and review this ${selectedLang} code:\n\`\`\`${selectedLang}\n${code}\n\`\`\``;
     navigate("/chat", { state: { initialPrompt: prompt } });
   };
+
+  const handleConvert = async () => {
+    if (!accessToken || !code.trim() || selectedLang === targetLang) return;
+    setConverting(true);
+    setError(null);
+    setConversion(null);
+    try {
+      const res = await convertCodeApi(accessToken, {
+        source_language: selectedLang,
+        target_language: targetLang,
+        code,
+        language_preference: noteLang,
+      });
+      setConversion(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Code conversion request failed.");
+    } finally {
+      setConverting(false);
+    }
+  };
+
+  const handleCopyConverted = () => {
+    if (!conversion || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(conversion.converted_code);
+    setCopiedConverted(true);
+    window.setTimeout(() => setCopiedConverted(false), 1800);
+  };
+
+  const handleUseInEditor = () => {
+    if (!conversion) return;
+    const nextSource = conversion.target_language;
+    const fallbackTarget = LANGUAGES.find((l) => l !== nextSource) ?? "python";
+    setCode(conversion.converted_code);
+    setSelectedLang(nextSource);
+    if (targetLang === nextSource) {
+      setTargetLang(fallbackTarget);
+    }
+    setValidation(null);
+    setExecution(null);
+  };
+
+  const sameLanguage = selectedLang === targetLang;
 
   return (
     <div className="space-y-6 pb-8">
@@ -217,6 +275,71 @@ export default function Coding() {
             Explain / Debug in Chat
           </button>
 
+          <div className="flex flex-wrap items-center gap-2 border-l border-surface-border pl-2">
+            <label htmlFor="target-lang-select" className="text-xs font-medium text-ink-secondary">
+              To:
+            </label>
+            <select
+              id="target-lang-select"
+              value={targetLang}
+              onChange={(e) => setTargetLang(e.target.value)}
+              className="h-9 rounded-lg border border-surface-border bg-surface-bg px-2.5 text-xs font-medium capitalize text-ink-primary"
+            >
+              {LANGUAGES.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+
+            <div className="inline-flex overflow-hidden rounded-lg border border-surface-border bg-surface-bg text-[11px] font-semibold" role="group" aria-label="Conversion notes language">
+              <button
+                type="button"
+                aria-pressed={noteLang === "en"}
+                onClick={() => setNoteLang("en")}
+                className={`px-2 py-1.5 transition-colors ${
+                  noteLang === "en"
+                    ? "bg-brand-soft text-brand-primary"
+                    : "text-ink-secondary hover:text-ink-primary"
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                aria-pressed={noteLang === "te"}
+                onClick={() => setNoteLang("te")}
+                className={`px-2 py-1.5 transition-colors ${
+                  noteLang === "te"
+                    ? "bg-brand-soft text-brand-primary"
+                    : "text-ink-secondary hover:text-ink-primary"
+                }`}
+              >
+                TE
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleConvert()}
+              disabled={converting || !code.trim() || sameLanguage}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-brand-primary bg-brand-soft px-4 text-xs font-semibold text-brand-primary hover:bg-brand-primary hover:text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {converting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {converting ? "Converting…" : "Convert Code"}
+            </button>
+          </div>
+
+          {sameLanguage && (
+            <span className="text-xs text-amber-700 dark:text-amber-400">
+              Choose a different target language to convert.
+            </span>
+          )}
+
           {!isExecutable && (
             <span className="text-xs text-ink-secondary">
               Sandbox execution currently supports Python only.
@@ -306,6 +429,93 @@ export default function Coding() {
               </pre>
             </div>
           </div>
+        </section>
+      )}
+
+      {converting && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-surface-border bg-surface-card p-4 text-sm text-ink-secondary"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-brand-primary" aria-hidden="true" />
+          Converting {selectedLang} to {targetLang}…
+        </div>
+      )}
+
+      {conversion && !converting && (
+        <section className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs">
+              <ArrowRightLeft className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+              <h2 className="font-semibold text-ink-primary capitalize">
+                {conversion.source_language} → {conversion.target_language}
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleUseInEditor}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-primary px-3 text-xs font-semibold text-white hover:bg-brand-hover transition-colors"
+              >
+                <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Use in Editor
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyConverted}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-surface-border bg-surface-bg px-3 text-xs font-medium text-ink-secondary hover:text-ink-primary transition-colors"
+              >
+                {copiedConverted ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <pre className="min-h-[100px] max-h-96 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100">
+            {conversion.converted_code}
+          </pre>
+
+          {conversion.warnings.length > 0 && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <ul className="list-disc space-y-1 pl-4">
+                {conversion.warnings.map((w, idx) => (
+                  <li key={idx}>{w}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {conversion.notes.length > 0 && (
+            <div
+              lang={noteLang === "te" ? "te" : "en"}
+              className="rounded-xl border border-surface-border bg-surface-bg p-4 text-xs text-ink-secondary"
+            >
+              <h3
+                lang="en"
+                className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-ink-secondary"
+              >
+                Key Differences &amp; Notes
+              </h3>
+              <ul className="list-disc space-y-1 pl-4 text-ink-primary">
+                {conversion.notes.map((n, idx) => (
+                  <li key={idx}>{n}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
     </div>

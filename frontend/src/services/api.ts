@@ -12,6 +12,8 @@ import type {
   ChatRequest,
   ChatResponse,
   ChatStatusResponse,
+  CodeConvertRequest,
+  CodeConvertResponse,
   CodeExecuteResponse,
   CodeStatusResponse,
   CodeValidateResponse,
@@ -370,6 +372,17 @@ export function executeCodeApi(
     body: JSON.stringify(payload),
     authToken,
     signal,
+  });
+}
+
+export function convertCodeApi(
+  authToken: string,
+  payload: CodeConvertRequest
+): Promise<CodeConvertResponse> {
+  return apiFetch<CodeConvertResponse>("/api/v1/code/convert", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    authToken,
   });
 }
 

@@ -371,6 +371,21 @@ export interface CodeExecuteResponse {
   truncated: boolean;
 }
 
+export interface CodeConvertRequest {
+  source_language: string;
+  target_language: string;
+  code: string;
+  language_preference?: "en" | "te";
+}
+
+export interface CodeConvertResponse {
+  source_language: string;
+  target_language: string;
+  converted_code: string;
+  notes: string[];
+  warnings: string[];
+}
+
 export type ChartType = "bar" | "line" | "pie" | "histogram" | "scatter" | "heatmap";
 
 export interface AnalyticsStatusResponse {
