@@ -191,7 +191,7 @@ dialog.sarva-drawer::backdrop {
 }
 
 .animate-chakra-slow {
-  animation: chakra-spin 16s linear infinite;
+  animation: chakra-spin 10s linear infinite;
   transform-origin: center;
   transform-style: preserve-3d;
 }
