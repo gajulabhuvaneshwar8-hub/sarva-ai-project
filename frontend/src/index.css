@@ -180,23 +180,25 @@ dialog.sarva-drawer::backdrop {
   }
 }
 
-/* Subtle slow rotation for the Sudarshana Chakra brand mark */
+/* Subtle 3D tilted slow rotation for the Sudarshana Chakra brand mark */
 @keyframes chakra-spin {
   from {
-    transform: rotate(0deg);
+    transform: perspective(120px) rotateX(55deg) rotateY(-12deg) rotateZ(0deg);
   }
   to {
-    transform: rotate(360deg);
+    transform: perspective(120px) rotateX(55deg) rotateY(-12deg) rotateZ(360deg);
   }
 }
 
 .animate-chakra-slow {
-  animation: chakra-spin 20s linear infinite;
+  animation: chakra-spin 16s linear infinite;
   transform-origin: center;
+  transform-style: preserve-3d;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-chakra-slow {
     animation: none;
+    transform: perspective(120px) rotateX(55deg) rotateY(-12deg);
   }
 }
