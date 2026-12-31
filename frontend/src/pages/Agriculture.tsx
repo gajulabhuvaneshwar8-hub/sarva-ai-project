@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, CloudSun, ExternalLink, Loader2, Sprout } from "lucide-react";
+import { AlertTriangle, CloudSun, ExternalLink, Leaf, Loader2, Sprout } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -9,6 +9,7 @@ import { isSafeUrl } from "../utils/url";
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
+import { CropDiseaseScanner } from "../components/agriculture/CropDiseaseScanner";
 import {
   EmptyState,
   ErrorState,
@@ -38,6 +39,7 @@ export default function Agriculture() {
   const { language, setLanguage } = usePreferences();
 
   const [status, setStatus] = useState<AgricultureStatusResponse | null>(null);
+  const [activeTab, setActiveTab] = useState<"advisory" | "scanner">("advisory");
   const [question, setQuestion] = useState("");
   const [crop, setCrop] = useState("");
   const [location, setLocation] = useState("");
@@ -108,6 +110,45 @@ export default function Agriculture() {
         description="Agricultural recommendations are informational only and must be verified with local agricultural officers, KVK, or extension services. SarvaAI does not invent official recommendations or pesticide dosages."
       />
 
+      <div
+        role="tablist"
+        aria-label="Agriculture tools"
+        className="flex flex-wrap gap-2 rounded-xl border border-surface-border bg-surface-card p-1.5 shadow-sm"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "advisory"}
+          onClick={() => setActiveTab("advisory")}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+            activeTab === "advisory"
+              ? "bg-brand-primary text-white shadow-sm"
+              : "text-ink-secondary hover:bg-surface-bg hover:text-ink-primary"
+          }`}
+        >
+          <Sprout className="h-4 w-4" aria-hidden="true" />
+          Grounded Advisory
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "scanner"}
+          onClick={() => setActiveTab("scanner")}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+            activeTab === "scanner"
+              ? "bg-brand-primary text-white shadow-sm"
+              : "text-ink-secondary hover:bg-surface-bg hover:text-ink-primary"
+          }`}
+        >
+          <Leaf className="h-4 w-4" aria-hidden="true" />
+          Crop Disease Scanner
+        </button>
+      </div>
+
+      {activeTab === "scanner" ? (
+        <CropDiseaseScanner />
+      ) : (
+        <>
       {status && status.missing_env_vars.length > 0 && (
         <StatusBanner
           title="Some live integrations are not configured"
@@ -613,6 +654,8 @@ export default function Agriculture() {
           title="Ask for grounded farming guidance"
           description="Responses combine live weather (when a city is provided and configured), web research citations, and bilingual explanations — without fabricated dosages or recommendations."
         />
+      )}
+        </>
       )}
     </div>
   );
