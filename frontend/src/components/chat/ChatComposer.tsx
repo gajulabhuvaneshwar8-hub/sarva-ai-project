@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } fr
 import {
   AlertCircle,
   ArrowUp,
+  AudioLines,
   Camera,
   FileText,
   ImagePlus,
@@ -18,6 +19,7 @@ import { useVoiceInput } from "../../hooks/useVoiceInput";
 import type { AttachedFileItem } from "../../types/app";
 import { formatFileSize, validateSelectedFiles } from "../../utils/files";
 import { CameraCapture } from "../vision/CameraCapture";
+import { LiveVoiceMode } from "../voice/LiveVoiceMode";
 
 const MAX_VISION_BYTES = 10 * 1024 * 1024;
 const VISION_IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp";
@@ -54,6 +56,7 @@ export function ChatComposer({
   const [internalText, setInternalText] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [visionModalOpen, setVisionModalOpen] = useState(false);
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
   const [showLiveCamera, setShowLiveCamera] = useState(false);
   const [visionFile, setVisionFile] = useState<File | null>(null);
   const [visionPreviewUrl, setVisionPreviewUrl] = useState<string | null>(null);
@@ -432,6 +435,16 @@ export function ChatComposer({
               )}
             </button>
 
+            <button
+              type="button"
+              onClick={() => setLiveVoiceOpen(true)}
+              aria-label="Open hands-free Live Voice Mode"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-neutral-900 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200 sm:px-3"
+            >
+              <AudioLines className="h-3.5 w-3.5 shrink-0 text-current" aria-hidden="true" />
+              <span className="hidden sm:inline">Live</span>
+            </button>
+
             <span id={hintId} className="hidden lg:inline-block pl-2 text-[11px] text-ink-secondary">
               {isDragging ? "Drop files to attach" : "Enter to send · Shift+Enter for new line"}
             </span>
@@ -465,6 +478,8 @@ export function ChatComposer({
           </div>
         </div>
       </form>
+
+      <LiveVoiceMode open={liveVoiceOpen} onClose={() => setLiveVoiceOpen(false)} />
     </div>
   );
 }

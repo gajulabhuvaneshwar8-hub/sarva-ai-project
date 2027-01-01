@@ -59,13 +59,26 @@ class StudyPdfExportRequest(BaseModel):
     sections: list[StudyPdfSectionItem] = Field(default_factory=list, max_length=30)
 
 
+SummaryDepth = Literal["concise", "detailed", "comprehensive"]
+VideoLength = Literal["auto", "short", "medium", "full"]
+
+
+class TopicBreakdownItemResponse(BaseModel):
+    topic: str
+    details: str
+
+
 class StudySummarizeResponse(BaseModel):
     source_type: Literal["pdf", "text"]
     filename: str | None = None
     language: Literal["en", "te", "both"]
+    summary_depth: SummaryDepth = "detailed"
     tldr: str
+    topic_breakdown: list[TopicBreakdownItemResponse] = Field(default_factory=list)
+    key_formulas: list[str] = Field(default_factory=list)
     key_points: list[str]
     exam_tips: list[str]
+    chunks_processed: int = 1
     provider: str
     model: str
     tokens_used: int | None = None
@@ -93,6 +106,7 @@ class StudyVideoExplainerResponse(BaseModel):
     filename: str
     language: Literal["en", "te", "both"]
     explanation_style: ExplanationStyle = "simple_kid"
+    video_length: VideoLength = "auto"
     voice_used: str | None = None
     slides: list[VideoExplainerSlideResponse]
     tts_available: bool

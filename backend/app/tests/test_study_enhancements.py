@@ -236,7 +236,7 @@ async def test_study_explain_video_slides_and_tts_fallback(
     body = resp.json()
     assert body["title"] == "Photosynthesis Basics"
     assert body["explanation_style"] == "simple_kid"
-    assert body["voice_used"] == "en-IN-NeerjaNeural"
+    assert body["voice_used"] == "en-IN-NeerjaExpressiveNeural"
     assert len(body["slides"]) == 2
     assert body["slides"][0]["analogy"].startswith("Think of it like")
     assert body["slides"][0]["audio_base64"] is None
@@ -248,12 +248,13 @@ async def test_study_explain_video_slides_and_tts_fallback(
         "/api/v1/study/explain-video",
         headers=headers,
         files={"file": ("bio.pdf", pdf_bytes, "application/pdf")},
-        data={"language": "te", "explanation_style": "casual_friend"},
+        data={"language": "te", "explanation_style": "casual_friend", "video_length": "full"},
     )
     assert te_resp.status_code == 200
     te_body = te_resp.json()
     assert te_body["explanation_style"] == "casual_friend"
-    assert te_body["voice_used"] == "te-IN-MohanNeural"
+    assert te_body["video_length"] == "full"
+    assert te_body["voice_used"] == "te-IN-ShrutiNeural"
 
     # Invalid explanation_style -> 422
     bad_style = await async_client.post(
@@ -264,20 +265,44 @@ async def test_study_explain_video_slides_and_tts_fallback(
     )
     assert bad_style.status_code == 422
 
+    # Invalid video_length -> 422
+    bad_len = await async_client.post(
+        "/api/v1/study/explain-video",
+        headers=headers,
+        files={"file": ("bio.pdf", pdf_bytes, "application/pdf")},
+        data={"language": "en", "video_length": "tiny"},
+    )
+    assert bad_len.status_code == 422
+
 
 def test_video_explainer_voice_mapping_and_prompt_preferences() -> None:
+    from app.services.study.summarizer import split_into_chunks
     from app.services.study.video_explainer import (
         _language_instruction,
         _pick_voice,
+        _resolve_slide_range,
         _style_instruction,
     )
+    from app.services.voice.tts import pick_voice_candidates
 
-    assert _pick_voice("en", "simple_kid") == "en-IN-NeerjaNeural"
-    assert _pick_voice("en", "exam_focused") == "en-IN-NeerjaNeural"
-    assert _pick_voice("en", "casual_friend") == "en-IN-PrabhatNeural"
+    assert _pick_voice("en", "simple_kid") == "en-IN-NeerjaExpressiveNeural"
+    assert _pick_voice("en", "exam_focused") == "en-IN-NeerjaExpressiveNeural"
+    assert _pick_voice("en", "casual_friend") == "en-IN-NeerjaExpressiveNeural"
+    assert pick_voice_candidates("en") == ("en-IN-NeerjaExpressiveNeural", "en-IN-NeerjaNeural")
     assert _pick_voice("te", "simple_kid") == "te-IN-ShrutiNeural"
-    assert _pick_voice("te", "casual_friend") == "te-IN-MohanNeural"
-    assert _pick_voice("both", "simple_kid") == "en-IN-NeerjaNeural"
+    assert _pick_voice("te", "casual_friend") == "te-IN-ShrutiNeural"
+    assert _pick_voice("both", "simple_kid") == "en-IN-NeerjaExpressiveNeural"
+
+    assert _resolve_slide_range("short", 5000) == (5, 6)
+    assert _resolve_slide_range("medium", 5000) == (8, 10)
+    assert _resolve_slide_range("full", 5000) == (12, 16)
+    assert _resolve_slide_range("auto", 25000) == (12, 15)
+
+    # Chunk splitter handles large multi-paragraph docs cleanly with overlap
+    big = "\n\n".join(f"Paragraph {i}: " + ("concept " * 400) for i in range(6))
+    chunks = split_into_chunks(big, chunk_size=5000, overlap=300)
+    assert len(chunks) >= 3
+    assert "Paragraph 5:" in chunks[-1]
 
     assert "10-year-old" in _style_instruction("simple_kid")
     assert "BTech / MBA" in _style_instruction("exam_focused")
@@ -286,6 +311,99 @@ def test_video_explainer_voice_mapping_and_prompt_preferences() -> None:
     assert "STRICTLY ENGLISH" in _language_instruction("en", "simple_kid")
     assert "STRICTLY TELUGU" in _language_instruction("te", "simple_kid")
     assert "ENGLISH + TELUGU MIX" in _language_instruction("both", "simple_kid")
+
+
+async def test_study_summarize_mapreduce_and_depth(async_client: AsyncClient) -> None:
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    calls: list[str] = []
+
+    class _CountingLLM(_FakeLLM):
+        async def generate(self, *, system_prompt: str, history: list, user_message: str) -> LLMResult:
+            calls.append(user_message[:60])
+            if "Extract key notes" in user_message:
+                return LLMResult(
+                    text="Section digest with formulas E=mc^2 and key definitions.",
+                    provider=self.provider_name,
+                    model=self.model_name,
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                    total_tokens=20,
+                    latency_ms=10,
+                )
+            return LLMResult(
+                text=json.dumps(
+                    {
+                        "tldr": "Full document overview.",
+                        "topic_breakdown": [
+                            {"topic": "Chapter 1", "details": "Core basics and intuition."},
+                            {"topic": "Final Chapter", "details": "Advanced formulas and recap."},
+                        ],
+                        "key_formulas": ["E = mc^2"],
+                        "key_points": ["Point A", "Point B"],
+                        "exam_tips": ["Revise Chapter 1 and Final Chapter"],
+                    }
+                ),
+                provider=self.provider_name,
+                model=self.model_name,
+                prompt_tokens=20,
+                completion_tokens=30,
+                total_tokens=50,
+                latency_ms=15,
+            )
+
+    app.dependency_overrides[get_study_llm_provider] = lambda: _CountingLLM("")
+
+    large_text = "\n\n".join(f"Chapter {i}: " + ("important topic detail. " * 250) for i in range(4))
+    assert len(large_text) > 15_000
+
+    resp = await async_client.post(
+        "/api/v1/study/summarize",
+        headers=headers,
+        data={"text": large_text, "language": "en", "summary_depth": "comprehensive"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["summary_depth"] == "comprehensive"
+    assert body["chunks_processed"] >= 2
+    assert len(body["topic_breakdown"]) == 2
+    assert body["key_formulas"] == ["E = mc^2"]
+    assert len(calls) >= 3  # map calls + final reduce call
+
+    bad_depth = await async_client.post(
+        "/api/v1/study/summarize",
+        headers=headers,
+        data={"text": "Short valid study text for validation.", "summary_depth": "ultra"},
+    )
+    assert bad_depth.status_code == 422
+
+
+async def test_voice_tts_endpoint_auth_and_audio(
+    async_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    assert (
+        await async_client.post("/api/v1/voice/tts", json={"text": "Hello", "language": "en"})
+    ).status_code == 401
+
+    async def _fake_tts(text: str, language: str, explanation_style: str = "simple_kid"):
+        return b"ID3fake-mp3-bytes", "en-IN-NeerjaExpressiveNeural"
+
+    monkeypatch.setattr("app.api.voice.synthesize_sweet_tts_mp3", _fake_tts)
+
+    resp = await async_client.post(
+        "/api/v1/voice/tts",
+        headers=headers,
+        json={"text": "Hello friend, how can I help you today?", "language": "en"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("audio/mpeg")
+    assert resp.headers["x-sarva-voice"] == "en-IN-NeerjaExpressiveNeural"
+    assert resp.content.startswith(b"ID3")
 
 
 async def test_study_explain_video_worked_example_and_source_text(

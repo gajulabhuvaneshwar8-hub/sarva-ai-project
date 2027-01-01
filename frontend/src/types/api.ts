@@ -534,13 +534,25 @@ export interface StudyPdfExportRequest {
   sections?: StudyPdfSectionItem[];
 }
 
+export type SummaryDepth = "concise" | "detailed" | "comprehensive";
+export type VideoLength = "auto" | "short" | "medium" | "full";
+
+export interface TopicBreakdownItem {
+  topic: string;
+  details: string;
+}
+
 export interface StudySummarizeResponse {
   source_type: "pdf" | "text";
   filename: string | null;
   language: "en" | "te" | "both";
+  summary_depth?: SummaryDepth;
   tldr: string;
+  topic_breakdown?: TopicBreakdownItem[];
+  key_formulas?: string[];
   key_points: string[];
   exam_tips: string[];
+  chunks_processed?: number;
   provider: string;
   model: string;
   tokens_used: number | null;
@@ -567,6 +579,7 @@ export interface StudyVideoExplainerResponse {
   filename: string;
   language: "en" | "te" | "both";
   explanation_style?: VideoExplanationStyle;
+  video_length?: VideoLength;
   voice_used?: string | null;
   slides: VideoExplainerSlide[];
   tts_available: boolean;

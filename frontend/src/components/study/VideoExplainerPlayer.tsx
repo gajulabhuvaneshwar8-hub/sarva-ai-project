@@ -20,13 +20,22 @@ import { generateVideoExplainerApi } from "../../services/api";
 import type {
   StudyVideoExplainerResponse,
   VideoExplanationStyle,
+  VideoLength,
 } from "../../types/api";
 import { isBrowserOffline, OFFLINE_CLOUD_MESSAGE } from "../../utils/offlineStorage";
+import { createSweetUtterance } from "../../utils/sweetVoice";
 import { LanguageSelector } from "../common/LanguageSelector";
 import { ErrorState, LoadingSkeleton, StatusBanner } from "../common/StateViews";
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
 const SPEED_OPTIONS = [1, 1.25, 1.5] as const;
+
+const LENGTH_OPTIONS: Array<{ value: VideoLength; label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "short", label: "Short (5–6)" },
+  { value: "medium", label: "Medium (8–10)" },
+  { value: "full", label: "Full (12–16)" },
+];
 
 const STYLE_OPTIONS: Array<{
   value: VideoExplanationStyle;
@@ -74,6 +83,7 @@ export function VideoExplainerPlayer({
   const [sourceText, setSourceText] = useState<string>(initialSourceText ?? "");
   const [explanationStyle, setExplanationStyle] =
     useState<VideoExplanationStyle>("simple_kid");
+  const [videoLength, setVideoLength] = useState<VideoLength>("auto");
   const [playbackRate, setPlaybackRate] = useState<(typeof SPEED_OPTIONS)[number]>(1);
   const [deck, setDeck] = useState<StudyVideoExplainerResponse | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -166,15 +176,7 @@ export function VideoExplainerPlayer({
     }, 120);
 
     if (typeof window !== "undefined" && "speechSynthesis" in window && slide.narration_script) {
-      const utt = new SpeechSynthesisUtterance(slide.narration_script);
-      utt.lang = deck.language === "te" ? "te-IN" : "en-IN";
-      const baseRate =
-        deck.explanation_style === "casual_friend"
-          ? 1.04
-          : deck.explanation_style === "simple_kid"
-            ? 0.98
-            : 1.0;
-      utt.rate = Math.min(2, baseRate * playbackRate);
+      const utt = createSweetUtterance(slide.narration_script, deck.language, playbackRate);
       utt.onend = () => {
         if (progressTimer) window.clearInterval(progressTimer);
         advance();
@@ -243,7 +245,8 @@ export function VideoExplainerPlayer({
         file,
         language,
         explanationStyle,
-        sourceText.trim() || undefined
+        sourceText.trim() || undefined,
+        videoLength
       );
       setDeck(data);
       setCurrentIdx(0);
@@ -375,6 +378,34 @@ export function VideoExplainerPlayer({
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* Video Length Selector */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+            Video Length
+          </p>
+          <div
+            role="group"
+            aria-label="Video length"
+            className="inline-flex flex-wrap rounded-lg border border-surface-border bg-surface-subtle p-0.5 text-xs font-semibold"
+          >
+            {LENGTH_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={videoLength === opt.value}
+                onClick={() => setVideoLength(opt.value)}
+                className={`rounded-md px-2.5 py-1 transition-colors ${
+                  videoLength === opt.value
+                    ? "bg-neutral-900 text-white dark:bg-white dark:text-black"
+                    : "text-ink-secondary hover:text-ink-primary"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 

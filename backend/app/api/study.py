@@ -16,6 +16,7 @@ from app.schemas.study import (
     StudyStatusResponse,
     StudySummarizeResponse,
     StudyVideoExplainerResponse,
+    TopicBreakdownItemResponse,
     VideoExplainerSlideResponse,
 )
 from app.security.rate_limit import (
@@ -49,6 +50,8 @@ from app.services.study.service import (
     generate_study_answer,
 )
 from app.services.study.summarizer import (
+    ALLOWED_SUMMARY_DEPTHS,
+    DEFAULT_SUMMARY_DEPTH,
     MAX_PDF_UPLOAD_BYTES,
     StudyInputValidationError,
     StudyPayloadTooLargeError,
@@ -57,7 +60,9 @@ from app.services.study.summarizer import (
 )
 from app.services.study.video_explainer import (
     ALLOWED_EXPLANATION_STYLES,
+    ALLOWED_VIDEO_LENGTHS,
     DEFAULT_EXPLANATION_STYLE,
+    DEFAULT_VIDEO_LENGTH,
     build_video_explainer,
 )
 
@@ -218,15 +223,23 @@ async def study_summarize(
     file: UploadFile | None = File(default=None),
     text: str = Form(default=""),
     language: str = Form(default="both"),
+    summary_depth: str = Form(default=DEFAULT_SUMMARY_DEPTH),
     _auth_user: AuthenticatedUser = Depends(get_current_user),
     provider: LLMProvider = Depends(get_study_llm_provider),
 ) -> StudySummarizeResponse:
-    """Summarize an uploaded PDF or pasted notes/answer in EN, TE, or Both."""
+    """Summarize an uploaded PDF (with Map-Reduce chunking for large docs) or pasted text."""
     clean_lang = (language or "both").strip().lower()
     if clean_lang not in _ALLOWED_LANGS:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Unsupported language. Allowed values: en, te, both.",
+        )
+
+    clean_depth = (summary_depth or DEFAULT_SUMMARY_DEPTH).strip().lower()
+    if clean_depth not in ALLOWED_SUMMARY_DEPTHS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unsupported summary_depth. Allowed values: concise, detailed, comprehensive.",
         )
 
     source_filename: str | None = None
@@ -272,6 +285,7 @@ async def study_summarize(
             language=clean_lang,
             source_type=source_type,
             filename=source_filename,
+            summary_depth=clean_depth,
         )
     except StudyInputValidationError as exc:
         raise HTTPException(
@@ -298,9 +312,16 @@ async def study_summarize(
         source_type=res.source_type,  # type: ignore[arg-type]
         filename=res.filename,
         language=res.language,  # type: ignore[arg-type]
+        summary_depth=res.summary_depth,  # type: ignore[arg-type]
         tldr=res.tldr,
+        topic_breakdown=[
+            TopicBreakdownItemResponse(topic=t.topic, details=t.details)
+            for t in res.topic_breakdown
+        ],
+        key_formulas=res.key_formulas,
         key_points=res.key_points,
         exam_tips=res.exam_tips,
+        chunks_processed=res.chunks_processed,
         provider=res.provider,
         model=res.model,
         tokens_used=res.tokens_used,
@@ -318,10 +339,11 @@ async def study_explain_video(
     source_text_input: str = Form(default=""),
     language: str = Form(default="both"),
     explanation_style: str = Form(default=DEFAULT_EXPLANATION_STYLE),
+    video_length: str = Form(default=DEFAULT_VIDEO_LENGTH),
     _auth_user: AuthenticatedUser = Depends(get_current_user),
     provider: LLMProvider = Depends(get_study_llm_provider),
 ) -> StudyVideoExplainerResponse:
-    """Convert an uploaded PDF or study text into 4-6 animated narrated explainer slides."""
+    """Convert an uploaded PDF or study text into 5-16 animated narrated explainer slides."""
     clean_lang = (language or "both").strip().lower()
     if clean_lang not in _ALLOWED_LANGS:
         raise HTTPException(
@@ -334,6 +356,13 @@ async def study_explain_video(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Unsupported explanation_style. Allowed values: simple_kid, exam_focused, casual_friend.",
+        )
+
+    clean_length = (video_length or DEFAULT_VIDEO_LENGTH).strip().lower()
+    if clean_length not in ALLOWED_VIDEO_LENGTHS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unsupported video_length. Allowed values: auto, short, medium, full.",
         )
 
     if file is not None and file.filename:
@@ -377,6 +406,7 @@ async def study_explain_video(
             filename=filename,
             language=clean_lang,
             explanation_style=clean_style,
+            video_length=clean_length,
         )
     except ProviderNotConfiguredError as exc:
         raise HTTPException(
@@ -399,6 +429,7 @@ async def study_explain_video(
         filename=res.filename,
         language=res.language,  # type: ignore[arg-type]
         explanation_style=res.explanation_style,  # type: ignore[arg-type]
+        video_length=res.video_length,  # type: ignore[arg-type]
         voice_used=res.voice_used,
         slides=[
             VideoExplainerSlideResponse(

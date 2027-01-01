@@ -1,9 +1,14 @@
 """Protected Voice Transcription & Response API endpoints (/api/v1/voice)."""
 
+from io import BytesIO
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings, get_settings
 from app.schemas.voice import VoiceProcessResponse, VoiceSections, VoiceStatusResponse
+from app.services.voice.tts import synthesize_sweet_tts_mp3
 from app.security.rate_limit import (
     rate_limit_dependency,
     user_rate_limit_dependency,
@@ -153,4 +158,47 @@ async def voice_transcribe_and_respond(
         model=result.model,
         tokens_used=result.tokens_used,
         latency_ms=result.latency_ms,
+    )
+
+
+class VoiceTtsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=1800)
+    language: str = Field(default="en")
+    explanation_style: str = Field(default="simple_kid")
+
+
+@router.post(
+    "/tts",
+    dependencies=[Depends(user_rate_limit_dependency("api"))],
+)
+async def voice_tts(
+    payload: VoiceTtsRequest,
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
+) -> StreamingResponse:
+    """Synthesize warm natural speech MP3 via edge-tts for Live Voice Mode."""
+    clean_lang = (payload.language or "en").strip().lower()
+    if clean_lang not in ALLOWED_VOICE_LANGUAGES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unsupported language. Allowed values: both, en, te.",
+        )
+
+    audio_bytes, voice_used = await synthesize_sweet_tts_mp3(
+        payload.text,
+        clean_lang,
+        (payload.explanation_style or "simple_kid").strip().lower(),
+    )
+    if not audio_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Neural TTS voiceover is currently unavailable.",
+        )
+
+    headers = {"X-Sarva-Voice": voice_used or "default"}
+    return StreamingResponse(
+        BytesIO(audio_bytes),
+        media_type="audio/mpeg",
+        headers=headers,
     )

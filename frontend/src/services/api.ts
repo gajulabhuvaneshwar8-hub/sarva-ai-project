@@ -557,7 +557,12 @@ export async function exportStudyPdfApi(
 
 export async function summarizeStudyApi(
   authToken: string,
-  payload: { file?: File | null; text?: string; language: "en" | "te" | "both" }
+  payload: {
+    file?: File | null;
+    text?: string;
+    language: "en" | "te" | "both";
+    summaryDepth?: "concise" | "detailed" | "comprehensive";
+  }
 ): Promise<StudySummarizeResponse> {
   if (isBrowserOffline()) {
     throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
@@ -566,6 +571,7 @@ export async function summarizeStudyApi(
   if (payload.file) formData.append("file", payload.file);
   if (payload.text) formData.append("text", payload.text);
   formData.append("language", payload.language);
+  formData.append("summary_depth", payload.summaryDepth ?? "detailed");
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/api/v1/study/summarize`, {
@@ -597,7 +603,8 @@ export async function generateVideoExplainerApi(
   file: File | null,
   language: "en" | "te" | "both",
   explanationStyle: "simple_kid" | "exam_focused" | "casual_friend" = "simple_kid",
-  sourceTextInput?: string
+  sourceTextInput?: string,
+  videoLength: "auto" | "short" | "medium" | "full" = "auto"
 ): Promise<StudyVideoExplainerResponse> {
   if (isBrowserOffline()) {
     throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
@@ -609,6 +616,7 @@ export async function generateVideoExplainerApi(
   }
   formData.append("language", language);
   formData.append("explanation_style", explanationStyle);
+  formData.append("video_length", videoLength);
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/api/v1/study/explain-video`, {
@@ -888,6 +896,39 @@ export async function processVoiceAudioApi(
   }
 
   return (await response.json()) as VoiceProcessResponse;
+}
+
+export async function synthesizeVoiceTtsApi(
+  authToken: string,
+  payload: {
+    text: string;
+    language: "en" | "te" | "both";
+    explanation_style?: "simple_kid" | "exam_focused" | "casual_friend";
+  }
+): Promise<Blob> {
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/voice/tts`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    throw new ApiError("Neural TTS unavailable.", response.status, "tts_unavailable");
+  }
+  return response.blob();
 }
 
 export function fetchAstrologyStatus(): Promise<AstrologyStatusResponse> {

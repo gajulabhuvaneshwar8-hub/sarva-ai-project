@@ -1,9 +1,11 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
+  BookOpen,
   Download,
   FileText,
   Lightbulb,
   Loader2,
+  Sigma,
   Sparkles,
   Trash2,
   Upload,
@@ -17,11 +19,17 @@ import {
   isBrowserOffline,
   OFFLINE_CLOUD_MESSAGE,
 } from "../../utils/offlineStorage";
-import type { StudySummarizeResponse } from "../../types/api";
+import type { StudySummarizeResponse, SummaryDepth } from "../../types/api";
 import { LanguageSelector } from "../common/LanguageSelector";
 import { ErrorState, LoadingSkeleton, StatusBanner } from "../common/StateViews";
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
+
+const DEPTH_OPTIONS: Array<{ value: SummaryDepth; label: string; hint: string }> = [
+  { value: "concise", label: "Concise", hint: "Quick revision" },
+  { value: "detailed", label: "Detailed", hint: "Balanced breakdown" },
+  { value: "comprehensive", label: "Comprehensive", hint: "Full study guide" },
+];
 
 export function StudySummarizer() {
   const { accessToken } = useAuth();
@@ -29,6 +37,7 @@ export function StudySummarizer() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inputMode, setInputMode] = useState<"text" | "pdf">("text");
+  const [summaryDepth, setSummaryDepth] = useState<SummaryDepth>("detailed");
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<StudySummarizeResponse | null>(null);
@@ -71,7 +80,7 @@ export function StudySummarizer() {
       return;
     }
 
-    // Offline graceful fallback: run local sentence-scoring & keyword extraction on pasted text.
+    // Offline graceful fallback: on-device extractive summarization & keyword extraction
     if (isBrowserOffline()) {
       setError(null);
       if (inputMode === "pdf") {
@@ -86,12 +95,16 @@ export function StudySummarizer() {
         source_type: "text",
         filename: null,
         language,
+        summary_depth: summaryDepth,
         tldr: local.tldr,
+        topic_breakdown: [],
+        key_formulas: [],
         key_points: local.keyPoints,
         exam_tips:
           local.keywords.length > 0
             ? [`Key terms to remember: ${local.keywords.join(", ")}`]
             : [],
+        chunks_processed: 1,
         provider: "local",
         model: "on-device-extractive",
         tokens_used: null,
@@ -121,6 +134,7 @@ export function StudySummarizer() {
         file: inputMode === "pdf" ? file : null,
         text: inputMode === "text" ? text.trim() : "",
         language,
+        summaryDepth,
       });
       setResult(data);
       cacheSummary(data);
@@ -136,15 +150,24 @@ export function StudySummarizer() {
     setDownloadingPdf(true);
     setError(null);
     try {
+      const sections = [
+        { heading: "TL;DR", body: result.tldr, items: [] },
+        ...(result.topic_breakdown ?? []).map((t) => ({
+          heading: t.topic,
+          body: t.details,
+          items: [],
+        })),
+        ...(result.key_formulas && result.key_formulas.length > 0
+          ? [{ heading: "Key Formulas & Terms", body: "", items: result.key_formulas }]
+          : []),
+        { heading: "Key Points", body: "", items: result.key_points },
+        { heading: "Exam Tips", body: "", items: result.exam_tips },
+      ];
       const blob = await exportStudyPdfApi(accessToken, {
         title: result.filename ? `Summary — ${result.filename}` : "SarvaAI Smart Summary",
-        subtitle: `Language: ${result.language.toUpperCase()} · Model: ${result.model}`,
+        subtitle: `Depth: ${(result.summary_depth ?? summaryDepth).toUpperCase()} · Language: ${result.language.toUpperCase()}`,
         language: result.language,
-        sections: [
-          { heading: "TL;DR", body: result.tldr, items: [] },
-          { heading: "Key Points", body: "", items: result.key_points },
-          { heading: "Exam Tips", body: "", items: result.exam_tips },
-        ],
+        sections,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -159,22 +182,63 @@ export function StudySummarizer() {
     }
   };
 
+  const topicBreakdown = result?.topic_breakdown ?? [];
+  const keyFormulas = result?.key_formulas ?? [];
+
   return (
     <div className="space-y-5">
       <form
         onSubmit={handleSubmit}
-        className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-6 shadow-sm"
+        className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-5 shadow-sm sm:p-6"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-ink-primary">
               Smart PDF &amp; Answer Summarizer
             </h2>
             <p className="text-xs text-ink-secondary">
-              Get a scannable TL;DR, key bullet points, and exam takeaways in English, Telugu, or Both.
+              Map-Reduce chunking handles large multi-chapter PDFs cleanly — preserving formulas, definitions, and late chapters.
             </p>
           </div>
           <LanguageSelector value={language} onChange={setLanguage} size="sm" />
+        </div>
+
+        {/* Summary Depth Selector */}
+        <div className="space-y-2 border-t border-surface-border pt-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+            Summary Depth
+          </p>
+          <div
+            role="group"
+            aria-label="Summary depth"
+            className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+          >
+            {DEPTH_OPTIONS.map((opt) => {
+              const active = summaryDepth === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSummaryDepth(opt.value)}
+                  className={`flex flex-col items-start rounded-xl border px-3.5 py-2 text-left transition-colors ${
+                    active
+                      ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-black"
+                      : "border-surface-border bg-surface-bg text-ink-primary hover:border-ink-secondary"
+                  }`}
+                >
+                  <span className="text-xs font-semibold">{opt.label}</span>
+                  <span
+                    className={`text-[11px] ${
+                      active ? "text-neutral-300 dark:text-neutral-600" : "text-ink-secondary"
+                    }`}
+                  >
+                    {opt.hint}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="inline-flex rounded-lg border border-surface-border bg-surface-subtle p-0.5 text-xs font-semibold">
@@ -230,10 +294,10 @@ export function StudySummarizer() {
             >
               <Upload className="h-6 w-6 text-ink-secondary" aria-hidden="true" />
               <p className="text-sm font-medium text-ink-primary">
-                {file ? file.name : "Click to upload a PDF (max 10 MB)"}
+                {file ? file.name : "Click to upload a PDF (max 10 MB, up to 250 pages)"}
               </p>
               <p className="text-xs text-ink-secondary">
-                Text-based PDFs processed strictly in memory via pypdf
+                Processed strictly in memory via chunked Map-Reduce summarization
               </p>
             </label>
             <input
@@ -251,7 +315,7 @@ export function StudySummarizer() {
                   setFile(null);
                   if (fileInputRef.current) fileInputRef.current.value = "";
                 }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:underline dark:text-red-400"
+                className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary hover:text-ink-primary hover:underline"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Remove PDF
@@ -263,22 +327,25 @@ export function StudySummarizer() {
         <button
           type="submit"
           disabled={loading}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50"
+          className="inline-flex h-10 items-center gap-2 rounded-xl bg-neutral-900 px-5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
         >
           {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-current" aria-hidden="true" />
           ) : (
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            <Sparkles className="h-4 w-4 shrink-0 text-current" aria-hidden="true" />
           )}
-          {loading ? "Summarizing…" : "Summarize"}
+          {loading ? "Summarizing full document…" : "Summarize"}
         </button>
       </form>
 
       {error && <ErrorState title="Summarization error" message={error} />}
-      {loading && <LoadingSkeleton lines={5} />}
+      {loading && <LoadingSkeleton lines={6} />}
 
       {!loading && result && (
-        <section className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-6 shadow-sm">
+        <section
+          lang={result.language === "te" ? "te" : undefined}
+          className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-5 shadow-sm sm:p-6"
+        >
           {offlineNotice && (
             <StatusBanner
               tone="info"
@@ -291,6 +358,10 @@ export function StudySummarizer() {
               <h3 className="text-sm font-semibold text-ink-primary">Summary</h3>
               <p className="text-xs text-ink-secondary">
                 {result.filename ? `${result.filename} · ` : ""}
+                {(result.summary_depth ?? summaryDepth).toUpperCase()} ·{" "}
+                {result.chunks_processed && result.chunks_processed > 1
+                  ? `${result.chunks_processed} chunks · `
+                  : ""}
                 {result.model} · {(result.latency_ms / 1000).toFixed(1)}s
               </p>
             </div>
@@ -315,6 +386,44 @@ export function StudySummarizer() {
             </h4>
             <p className="text-sm leading-relaxed text-ink-primary">{result.tldr}</p>
           </div>
+
+          {topicBreakdown.length > 0 && (
+            <div className="space-y-2.5 rounded-xl border border-surface-border bg-surface-bg p-4">
+              <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                Topic-by-Topic Detailed Breakdown
+              </h4>
+              <div className="space-y-3">
+                {topicBreakdown.map((item, i) => (
+                  <div
+                    key={i}
+                    className="rounded-lg border border-surface-border bg-surface-card p-3"
+                  >
+                    <h5 className="text-xs font-semibold text-ink-primary sm:text-sm">
+                      {item.topic}
+                    </h5>
+                    <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-ink-secondary sm:text-sm">
+                      {item.details}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {keyFormulas.length > 0 && (
+            <div className="rounded-xl border border-surface-border bg-surface-bg p-4">
+              <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                <Sigma className="h-3.5 w-3.5" aria-hidden="true" />
+                Key Formulas &amp; Terms
+              </h4>
+              <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-primary">
+                {keyFormulas.map((f, i) => (
+                  <li key={i}>{f}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {result.key_points.length > 0 && (
             <div className="rounded-xl border border-surface-border bg-surface-bg p-4">
@@ -347,12 +456,12 @@ export function StudySummarizer() {
           )}
 
           {result.exam_tips.length > 0 && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 dark:border-amber-900/50 dark:bg-amber-950/25">
-              <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+            <div className="rounded-xl border border-surface-border border-l-2 border-l-ink-primary bg-surface-bg p-4">
+              <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-primary">
                 <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
                 Exam Tips &amp; Takeaways
               </h4>
-              <ul className="list-disc space-y-1.5 pl-5 text-sm text-amber-950 dark:text-amber-100">
+              <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-primary">
                 {result.exam_tips.map((tip, i) => (
                   <li key={i}>{tip}</li>
                 ))}

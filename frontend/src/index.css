@@ -240,3 +240,60 @@ dialog.sarva-drawer::backdrop {
     animation: none;
   }
 }
+
+/* Monochrome breathing orb animations for Live Voice Mode */
+@keyframes orb-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes orb-ring-pulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+@keyframes orb-think-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.voice-orb-listen {
+  animation: orb-breathe 2.2s ease-in-out infinite;
+}
+
+.voice-orb-speak {
+  animation: orb-breathe 0.95s ease-in-out infinite;
+}
+
+.voice-orb-ring {
+  animation: orb-ring-pulse 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.voice-orb-think {
+  animation: orb-think-spin 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb-listen,
+  .voice-orb-speak,
+  .voice-orb-ring,
+  .voice-orb-think {
+    animation: none;
+  }
+}
