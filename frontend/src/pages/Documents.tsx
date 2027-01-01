@@ -381,7 +381,7 @@ export default function Documents() {
           type="button"
           disabled={Boolean(uploadingName)}
           onClick={() => fileInputRef.current?.click()}
-          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-hover disabled:opacity-50"
+          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 shadow-sm hover:bg-brand-hover disabled:opacity-50"
         >
           <UploadCloud className="h-4 w-4" aria-hidden="true" />
           Choose files
@@ -514,7 +514,7 @@ export default function Documents() {
                           onClick={() => setSelectedDocId(doc.id)}
                           className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium ${
                             isSelected
-                              ? "bg-brand-primary text-white"
+                              ? "bg-brand-primary text-white dark:text-zinc-950"
                               : "bg-brand-soft text-brand-primary hover:bg-blue-100 dark:hover:bg-blue-950/60"
                           }`}
                         >
@@ -627,7 +627,7 @@ export default function Documents() {
               <button
                 type="submit"
                 disabled={asking || readyDocs.length === 0 || (config !== null && !ragConfigured)}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white shadow-sm hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white dark:text-zinc-950 shadow-sm hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {asking ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

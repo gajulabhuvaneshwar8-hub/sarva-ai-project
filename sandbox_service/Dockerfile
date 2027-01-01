@@ -5,6 +5,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /srv/sandbox
 
+# Install isolated runtimes for Python, JavaScript (Node), C (GCC), and Java (OpenJDK headless)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      nodejs \
+      gcc \
+      libc6-dev \
+      default-jdk-headless && \
+    rm -rf /var/lib/apt/lists/*
+
 # Dedicated unprivileged non-root user
 RUN groupadd --gid 10002 sandbox && \
     useradd --uid 10002 --gid sandbox --no-create-home --shell /usr/sbin/nologin sandbox

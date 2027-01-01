@@ -2,6 +2,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   Check,
   Copy,
+  Download,
+  FileText,
+  Film,
   GraduationCap,
   Loader2,
   RotateCcw,
@@ -10,11 +13,17 @@ import {
 import { useAuth } from "../contexts/AuthContext";
 import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { fetchStudyStatus, generateStudyAnswerApi } from "../services/api";
+import {
+  exportStudyPdfApi,
+  fetchStudyStatus,
+  generateStudyAnswerApi,
+} from "../services/api";
 import type { StudyGenerateResponse, StudyStatusResponse } from "../types/api";
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
+import { StudySummarizer } from "../components/study/StudySummarizer";
+import { VideoExplainerPlayer } from "../components/study/VideoExplainerPlayer";
 import {
   EmptyState,
   ErrorState,
@@ -43,6 +52,9 @@ export default function StudyAssistant() {
   const { accessToken } = useAuth();
   const { language, setLanguage } = usePreferences();
 
+  const [activeTab, setActiveTab] = useState<"generator" | "summarizer" | "video">("generator");
+  const [pdfLang, setPdfLang] = useState<"en" | "te" | "both">(language);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [track, setTrack] = useState<"btech" | "mba">("btech");
   const [mode, setMode] = useState(BTECH_MODES[0]);
   const [topic, setTopic] = useState("");
@@ -143,6 +155,32 @@ export default function StudyAssistant() {
     window.setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleDownloadPdf = async () => {
+    if (!accessToken || !result) return;
+    setExportingPdf(true);
+    setApiError(null);
+    try {
+      const blob = await exportStudyPdfApi(accessToken, {
+        title: result.topic.slice(0, 140),
+        subtitle: `${result.track.toUpperCase()} · ${result.output_format}${result.subject ? ` · ${result.subject}` : ""}`,
+        language: pdfLang,
+        content_english: result.sections.english ?? null,
+        content_telugu: result.sections.telugu ?? null,
+        additional_info: result.sections.additional ?? null,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "sarvaai-study-notes.pdf";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not export PDF.");
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const activeLang = result?.language_preference ?? language;
   const showEnglish =
     Boolean(result?.sections.english) && (activeLang === "both" || activeLang === "en");
@@ -172,6 +210,43 @@ export default function StudyAssistant() {
           }
         />
       )}
+
+      <div
+        role="tablist"
+        aria-label="Study tools"
+        className="flex flex-wrap gap-1.5 rounded-2xl border border-surface-border bg-surface-card p-1.5 shadow-sm"
+      >
+        {(
+          [
+            { id: "generator", label: "Study Generator", icon: GraduationCap },
+            { id: "summarizer", label: "Smart Summarizer", icon: FileText },
+            { id: "video", label: "PDF-to-Video Explainer", icon: Film },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === id}
+            onClick={() => setActiveTab(id)}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
+              activeTab === id
+                ? "bg-brand-primary text-white dark:text-zinc-950 shadow-sm"
+                : "text-ink-secondary hover:bg-surface-subtle hover:text-ink-primary"
+            }`}
+          >
+            <Icon className="h-4 w-4" aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "summarizer" ? (
+        <StudySummarizer />
+      ) : activeTab === "video" ? (
+        <VideoExplainerPlayer />
+      ) : (
+        <>
 
       <form
         onSubmit={handleSubmit}
@@ -344,7 +419,7 @@ export default function StudyAssistant() {
             <button
               type="submit"
               disabled={loading || (status !== null && !status.configured)}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-primary px-6 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-primary px-6 text-sm font-semibold text-white dark:text-zinc-950 shadow-sm transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -393,7 +468,30 @@ export default function StudyAssistant() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="PDF export language"
+                value={pdfLang}
+                onChange={(e) => setPdfLang(e.target.value as "en" | "te" | "both")}
+                className="h-8 rounded-lg border border-surface-border bg-surface-bg px-2 text-xs font-medium text-ink-primary"
+              >
+                <option value="both">PDF: Both</option>
+                <option value="en">PDF: English</option>
+                <option value="te">PDF: Telugu</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => void handleDownloadPdf()}
+                disabled={exportingPdf}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-primary px-3 text-xs font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50"
+              >
+                {exportingPdf ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Download PDF
+              </button>
               <button
                 type="button"
                 onClick={handleCopyFull}
@@ -463,6 +561,8 @@ export default function StudyAssistant() {
           title={`Ready: ${track === "btech" ? "BTech" : "MBA"} · ${mode}`}
           description="Enter your topic or question above and click Generate Study Answer to receive structured exam-ready notes, examples, and bilingual explanations from the SarvaAI AI orchestrator."
         />
+      )}
+        </>
       )}
     </div>
   );

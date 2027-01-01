@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="mt-4 rounded-lg bg-brand-primary px-4 py-2 text-sm font-medium text-white hover:bg-brand-hover transition-colors"
+              className="mt-4 rounded-lg bg-brand-primary px-4 py-2 text-sm font-medium text-white dark:text-zinc-950 hover:bg-brand-hover transition-colors"
             >
               Reload SarvaAI
             </button>

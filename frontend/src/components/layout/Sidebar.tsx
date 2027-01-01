@@ -66,7 +66,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <button
           type="button"
           onClick={handleNewChat}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-hover transition-colors min-h-[42px]"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-3.5 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 shadow-sm hover:bg-brand-hover transition-colors min-h-[42px]"
         >
           <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
           New Chat

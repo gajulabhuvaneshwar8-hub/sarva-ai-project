@@ -18,6 +18,7 @@ export default {
           primary: "var(--color-brand)",
           hover: "var(--color-brand-hover)",
           soft: "var(--color-brand-soft)",
+          foreground: "var(--color-brand-foreground)",
         },
         ink: {
           primary: "var(--color-text)",

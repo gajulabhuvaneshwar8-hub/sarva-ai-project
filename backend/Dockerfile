@@ -6,6 +6,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Install Telugu/Unicode Noto font so ReportLab renders Telugu PDFs cleanly on Linux
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends fonts-noto-core && \
+    rm -rf /var/lib/apt/lists/*
+
 # Create non-root user for security
 RUN groupadd --gid 10001 sarvaai && \
     useradd --uid 10001 --gid sarvaai --create-home --shell /bin/bash sarvaai

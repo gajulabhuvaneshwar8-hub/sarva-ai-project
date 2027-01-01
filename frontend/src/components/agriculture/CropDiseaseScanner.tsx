@@ -299,7 +299,7 @@ export function CropDiseaseScanner() {
                   type="button"
                   disabled={loading}
                   onClick={() => setCameraOpen(true)}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-primary bg-brand-soft px-4 py-2.5 text-sm font-semibold text-brand-primary transition-colors hover:bg-brand-primary hover:text-white disabled:opacity-60"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-primary bg-brand-soft px-4 py-2.5 text-sm font-semibold text-brand-primary transition-colors hover:bg-brand-primary hover:text-white dark:hover:text-zinc-950 disabled:opacity-60"
                 >
                   <Camera className="h-4 w-4" aria-hidden="true" />
                   Use Camera
@@ -359,7 +359,7 @@ export function CropDiseaseScanner() {
           <button
             type="submit"
             disabled={loading || !file}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white dark:text-zinc-950 transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {loading ? (
               <>

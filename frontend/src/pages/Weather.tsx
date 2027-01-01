@@ -212,7 +212,7 @@ export default function Weather() {
         <button
           type="submit"
           disabled={loading || city.trim().length < 2 || (status !== null && !status.configured)}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed"
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {loading ? "Loading…" : "Get Weather"}

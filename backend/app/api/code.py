@@ -146,9 +146,10 @@ async def code_execute(
     """
     lang = payload.language.strip().lower()
     if lang not in SUPPORTED_SANDBOX_LANGUAGES:
+        allowed = ", ".join(SUPPORTED_SANDBOX_LANGUAGES)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Unsupported language '{lang}'. Currently supported: python.",
+            detail=f"Unsupported language '{lang}'. Currently supported: {allowed}.",
         )
 
     if not payload.code.strip():

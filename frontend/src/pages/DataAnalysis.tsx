@@ -240,7 +240,7 @@ export default function DataAnalysis() {
           type="button"
           disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
-          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50"
         >
           {uploading ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -445,7 +445,7 @@ export default function DataAnalysis() {
                 <button
                   type="submit"
                   disabled={loadingChart}
-                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50"
                 >
                   {loadingChart && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                   Plot Chart

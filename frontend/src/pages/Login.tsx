@@ -137,7 +137,7 @@ export default function Login() {
           <button
             type="submit"
             disabled={submitting || !isConfigured}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-brand-primary text-sm font-semibold text-white shadow-sm hover:bg-brand-hover transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-brand-primary text-sm font-semibold text-white dark:text-zinc-950 shadow-sm hover:bg-brand-hover transition-colors disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

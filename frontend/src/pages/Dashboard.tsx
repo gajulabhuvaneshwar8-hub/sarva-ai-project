@@ -36,7 +36,7 @@ export default function Dashboard() {
           One AI. Every Question. Every Language. Every Solution.
         </span>
         <h1 className="mt-4 text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
-          Welcome to Sarva<span className="text-brand-primary">AI</span>
+          Welcome to Sarva<span className="text-zinc-500 dark:text-zinc-400">AI</span>
         </h1>
         <p className="mx-auto mt-2 max-w-2xl text-sm text-ink-secondary sm:text-base">
           Ask questions, upload documents or datasets, and explore specialized assistants with

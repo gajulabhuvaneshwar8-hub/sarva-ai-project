@@ -33,6 +33,14 @@ import { ModuleHeader } from "../components/common/ModuleHeader";
 import { ErrorState, StatusBanner } from "../components/common/StateViews";
 
 const LANGUAGES = ["python", "java", "c", "javascript", "sql", "html/css"];
+const RUNNABLE_FALLBACK = ["python", "javascript", "c", "java"];
+
+const STARTER_SNIPPETS: Record<string, string> = {
+  python: 'print("Hello from SarvaAI sandbox")',
+  javascript: 'console.log("Hello from SarvaAI sandbox");',
+  c: '#include <stdio.h>\n\nint main(void) {\n    printf("Hello from SarvaAI sandbox\\n");\n    return 0;\n}\n',
+  java: 'public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello from SarvaAI sandbox");\n    }\n}\n',
+};
 
 const STATUS_BADGE: Record<string, string> = {
   completed: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
@@ -69,7 +77,9 @@ export default function Coding() {
       .catch(() => setStatus(null));
   }, []);
 
-  const isExecutable = status?.supported_languages.includes(selectedLang) ?? selectedLang === "python";
+  const isExecutable =
+    status?.supported_languages.includes(selectedLang) ??
+    RUNNABLE_FALLBACK.includes(selectedLang);
   const sandboxReady = Boolean(status?.configured && isExecutable);
 
   const handleValidate = async () => {
@@ -197,6 +207,9 @@ export default function Coding() {
                 aria-pressed={selectedLang === lang}
                 onClick={() => {
                   setSelectedLang(lang);
+                  if (!code.trim() || Object.values(STARTER_SNIPPETS).includes(code)) {
+                    setCode(STARTER_SNIPPETS[lang] ?? code);
+                  }
                   setValidation(null);
                 }}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
@@ -248,7 +261,7 @@ export default function Coding() {
               type="button"
               onClick={() => void handleRun()}
               disabled={!sandboxReady || !code.trim()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-primary px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-primary px-4 text-xs font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               Run in Sandbox
@@ -323,7 +336,7 @@ export default function Coding() {
               type="button"
               onClick={() => void handleConvert()}
               disabled={converting || !code.trim() || sameLanguage}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-brand-primary bg-brand-soft px-4 text-xs font-semibold text-brand-primary hover:bg-brand-primary hover:text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-brand-primary bg-brand-soft px-4 text-xs font-semibold text-brand-primary hover:bg-brand-primary hover:text-white dark:hover:text-zinc-950 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {converting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -342,7 +355,7 @@ export default function Coding() {
 
           {!isExecutable && (
             <span className="text-xs text-ink-secondary">
-              Sandbox execution currently supports Python only.
+              Sandbox execution supports Python, JavaScript, C, and Java.
             </span>
           )}
         </div>
@@ -366,7 +379,11 @@ export default function Coding() {
           )}
           <div>
             {validation.valid ? (
-              <p className="font-semibold">Python syntax is valid (static AST check only).</p>
+              <p className="font-semibold">
+                {validation.language === "python"
+                  ? "Python syntax is valid (static AST check only)."
+                  : `${validation.language.toUpperCase()} submission validated (compiled/checked inside isolated sandbox on Run).`}
+              </p>
             ) : (
               <p className="font-semibold">
                 {validation.error_message}
@@ -455,7 +472,7 @@ export default function Coding() {
               <button
                 type="button"
                 onClick={handleUseInEditor}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-primary px-3 text-xs font-semibold text-white hover:bg-brand-hover transition-colors"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-primary px-3 text-xs font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover transition-colors"
               >
                 <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Use in Editor

@@ -122,7 +122,7 @@ export default function Agriculture() {
           onClick={() => setActiveTab("advisory")}
           className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
             activeTab === "advisory"
-              ? "bg-brand-primary text-white shadow-sm"
+              ? "bg-brand-primary text-white dark:text-zinc-950 shadow-sm"
               : "text-ink-secondary hover:bg-surface-bg hover:text-ink-primary"
           }`}
         >
@@ -136,7 +136,7 @@ export default function Agriculture() {
           onClick={() => setActiveTab("scanner")}
           className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
             activeTab === "scanner"
-              ? "bg-brand-primary text-white shadow-sm"
+              ? "bg-brand-primary text-white dark:text-zinc-950 shadow-sm"
               : "text-ink-secondary hover:bg-surface-bg hover:text-ink-primary"
           }`}
         >
@@ -247,7 +247,7 @@ export default function Agriculture() {
         <button
           type="submit"
           disabled={loading || question.trim().length < 3}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed"
+          className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {loading ? "Checking sources & weather…" : "Get Grounded Guidance"}

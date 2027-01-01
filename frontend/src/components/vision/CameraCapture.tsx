@@ -338,7 +338,7 @@ export function CameraCapture({
               type="button"
               disabled={disabled}
               onClick={handleUsePhoto}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-3.5 py-2 text-xs font-semibold text-white dark:text-zinc-950 shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-60"
             >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
               Use This Photo
@@ -375,7 +375,7 @@ export function CameraCapture({
                 type="button"
                 disabled={disabled || isStarting}
                 onClick={() => void startCamera(facingMode)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-3.5 py-2 text-xs font-semibold text-white dark:text-zinc-950 shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-60"
               >
                 <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                 {isStarting ? "Opening Camera…" : "Open Camera"}
@@ -388,7 +388,7 @@ export function CameraCapture({
                   type="button"
                   disabled={disabled || isCapturing}
                   onClick={() => void handleCapture()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-3.5 py-2 text-xs font-semibold text-white dark:text-zinc-950 shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-60"
                 >
                   <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                   {isCapturing ? "Capturing…" : "Capture Photo"}

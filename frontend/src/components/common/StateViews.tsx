@@ -96,7 +96,7 @@ export function StatusBanner({
   const styles =
     tone === "warning"
       ? "border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
-      : "border-blue-200 bg-brand-soft text-ink-primary dark:border-blue-900/50";
+      : "border-zinc-200 bg-brand-soft text-ink-primary dark:border-zinc-800";
   const iconColor =
     tone === "warning"
       ? "text-amber-600 dark:text-amber-400"

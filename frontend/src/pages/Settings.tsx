@@ -156,7 +156,7 @@ export default function Settings() {
             <button
               type="submit"
               disabled={savingProfile || !fullName.trim()}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-brand-primary px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-brand-primary px-4 text-xs font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50"
             >
               {savingProfile ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

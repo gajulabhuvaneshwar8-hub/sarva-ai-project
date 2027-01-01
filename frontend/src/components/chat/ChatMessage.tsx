@@ -48,7 +48,7 @@ export function ChatMessage({
   if (message.role === "user") {
     return (
       <article className="flex justify-end" aria-label="Your message">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-brand-primary px-4 py-3 text-sm leading-relaxed text-white shadow-sm sm:max-w-[75%]">
+        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-brand-primary px-4 py-3 text-sm leading-relaxed text-white dark:text-zinc-950 shadow-sm sm:max-w-[75%]">
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
           {message.attachments && message.attachments.length > 0 && (
             <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Attached files">
@@ -75,7 +75,7 @@ export function ChatMessage({
         aria-label="System notice"
         className="flex justify-start"
       >
-        <div className="max-w-2xl rounded-2xl rounded-bl-md border border-blue-200 bg-brand-soft p-4 text-sm text-ink-primary dark:border-blue-900/50">
+        <div className="max-w-2xl rounded-2xl rounded-bl-md border border-zinc-200 bg-brand-soft p-4 text-sm text-ink-primary dark:border-zinc-800">
           <div className="flex items-start gap-2.5">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary" aria-hidden="true" />
             <div className="min-w-0 flex-1 space-y-1">

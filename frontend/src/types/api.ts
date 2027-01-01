@@ -518,6 +518,57 @@ export interface StudyGenerateResponse {
   latency_ms: number;
 }
 
+export interface StudyPdfSectionItem {
+  heading?: string;
+  body?: string;
+  items?: string[];
+}
+
+export interface StudyPdfExportRequest {
+  title: string;
+  subtitle?: string | null;
+  language: "en" | "te" | "both";
+  content_english?: string | null;
+  content_telugu?: string | null;
+  additional_info?: string | null;
+  sections?: StudyPdfSectionItem[];
+}
+
+export interface StudySummarizeResponse {
+  source_type: "pdf" | "text";
+  filename: string | null;
+  language: "en" | "te" | "both";
+  tldr: string;
+  key_points: string[];
+  exam_tips: string[];
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
+export interface VideoExplainerSlide {
+  slide_number: number;
+  title: string;
+  bullet_points: string[];
+  narration_script: string;
+  audio_base64: string | null;
+  audio_mime_type: string | null;
+}
+
+export interface StudyVideoExplainerResponse {
+  title: string;
+  filename: string;
+  language: "en" | "te" | "both";
+  slides: VideoExplainerSlide[];
+  tts_available: boolean;
+  tts_note: string | null;
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
 export interface DocumentStatusConfigResponse {
   ai_configured: boolean;
   ai_provider: string;

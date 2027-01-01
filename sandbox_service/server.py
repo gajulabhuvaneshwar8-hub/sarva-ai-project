@@ -1,9 +1,11 @@
-"""Standalone, zero-dependency HTTP sandbox worker for SarvaAI Python execution.
+"""Standalone HTTP sandbox worker for SarvaAI multi-language code execution.
+
+Supports: python, javascript (node), c (gcc), java (javac + java).
 
 MUST run inside a hardened, unprivileged, internet-isolated container:
   --user 10002:10002
   --read-only
-  --tmpfs /tmp:size=16m,nosuid,nodev
+  --tmpfs /tmp:size=64m,nosuid,nodev,exec
   --cap-drop ALL
   --security-opt no-new-privileges
   --cpus 0.5
@@ -24,6 +26,7 @@ import tempfile
 import time
 import uuid
 
+SUPPORTED_LANGUAGES = ("python", "javascript", "c", "java")
 MAX_CODE_BYTES = 32_768
 MAX_TIMEOUT_SECONDS = int(os.environ.get("SANDBOX_MAX_TIMEOUT_SECONDS", "10"))
 DEFAULT_MEMORY_MB = int(os.environ.get("SANDBOX_MAX_MEMORY_MB", "256"))
@@ -34,6 +37,8 @@ AUTH_TOKEN = os.environ.get("SANDBOX_AUTH_TOKEN", "").strip()
 PORT = int(os.environ.get("PORT", "8080"))
 
 _PATH_SANITIZE_RE = re.compile(r"/tmp/sbx_[A-Za-z0-9_]+")
+_JAVA_PUBLIC_CLASS_RE = re.compile(r"\bpublic\s+class\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+_JAVA_CLASS_RE = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 
 
 def _sanitize_output(raw: bytes, max_bytes: int) -> tuple[str, bool]:
@@ -44,7 +49,7 @@ def _sanitize_output(raw: bytes, max_bytes: int) -> tuple[str, bool]:
     return text, truncated
 
 
-def _make_rlimit_preexec(timeout_s: int, mem_mb: int):
+def _make_rlimit_preexec(timeout_s: int, mem_mb: int, *, apply_as_limit: bool = True, max_procs: int = DEFAULT_MAX_PROCS):
     """Apply POSIX resource limits inside the isolated Linux child process."""
 
     def _apply() -> None:
@@ -52,19 +57,123 @@ def _make_rlimit_preexec(timeout_s: int, mem_mb: int):
             return
         import resource
 
-        mem_bytes = mem_mb * 1024 * 1024
         # Soft limit sends SIGXCPU at timeout_s (distinguishable from SIGKILL OOM);
         # hard limit (+1s) remains as a backstop if user code ignores SIGXCPU.
         resource.setrlimit(resource.RLIMIT_CPU, (timeout_s, timeout_s + 1))
-        resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+        if apply_as_limit:
+            mem_bytes = mem_mb * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
         resource.setrlimit(resource.RLIMIT_FSIZE, (DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILE_BYTES))
         resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         if hasattr(resource, "RLIMIT_NPROC"):
-            resource.setrlimit(resource.RLIMIT_NPROC, (DEFAULT_MAX_PROCS, DEFAULT_MAX_PROCS))
+            resource.setrlimit(resource.RLIMIT_NPROC, (max_procs, max_procs))
         os.setsid()
 
     return _apply
+
+
+def _kill_process_group(proc: subprocess.Popen | None) -> tuple[bytes, bytes]:
+    if proc is None:
+        return b"", b""
+    try:
+        if sys.platform != "win32":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass
+    try:
+        return proc.communicate(timeout=2)
+    except Exception:
+        return b"", b""
+
+
+def _run_step(
+    cmd: list[str],
+    *,
+    cwd: str,
+    env: dict[str, str],
+    timeout_s: int,
+    mem_mb: int,
+    max_output_bytes: int,
+    apply_as_limit: bool = True,
+    max_procs: int = DEFAULT_MAX_PROCS,
+) -> tuple[int | None, str, str, bool, bool]:
+    """Run a single sandboxed subprocess step.
+
+    Returns (exit_code, stdout, stderr, truncated, timed_out).
+    """
+    proc: subprocess.Popen | None = None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            preexec_fn=_make_rlimit_preexec(
+                timeout_s, mem_mb, apply_as_limit=apply_as_limit, max_procs=max_procs
+            )
+            if sys.platform != "win32"
+            else None,
+        )
+        raw_out, raw_err = proc.communicate(timeout=timeout_s)
+        stdout, out_trunc = _sanitize_output(raw_out, max_output_bytes)
+        stderr, err_trunc = _sanitize_output(raw_err, max_output_bytes)
+        return proc.returncode, stdout, stderr, (out_trunc or err_trunc), False
+    except subprocess.TimeoutExpired:
+        raw_out, raw_err = _kill_process_group(proc)
+        stdout, out_trunc = _sanitize_output(raw_out, max_output_bytes)
+        stderr, err_trunc = _sanitize_output(raw_err, max_output_bytes)
+        return None, stdout, stderr or f"Execution exceeded timeout limit ({timeout_s}s).", (out_trunc or err_trunc), True
+
+
+def _classify_exit(exit_code: int | None, stderr: str, *, timed_out: bool, compile_step: bool = False) -> str:
+    sigxcpu = getattr(signal, "SIGXCPU", None)
+    if timed_out or (sigxcpu is not None and exit_code == -sigxcpu):
+        return "timeout"
+    if exit_code == 0:
+        return "completed"
+    if compile_step:
+        return "syntax_error"
+    if "MemoryError" in stderr or "OutOfMemoryError" in stderr or "heap out of memory" in stderr.lower() or exit_code == -9:
+        return "memory_limit"
+    if "SyntaxError" in stderr:
+        return "syntax_error"
+    return "runtime_error"
+
+
+def _base_safe_env(tmpdir: str) -> dict[str, str]:
+    return {
+        "HOME": tmpdir,
+        "TMPDIR": tmpdir,
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+    }
+
+
+def _result_payload(
+    exec_id: str,
+    language: str,
+    status: str,
+    stdout: str,
+    stderr: str,
+    exit_code: int | None,
+    start: float,
+    truncated: bool,
+) -> dict:
+    return {
+        "execution_id": exec_id,
+        "status": status,
+        "stdout": stdout,
+        "stderr": stderr,
+        "exit_code": exit_code,
+        "execution_time_ms": int((time.perf_counter() - start) * 1000),
+        "language": language,
+        "truncated": truncated,
+    }
 
 
 def execute_python_isolated(
@@ -75,86 +184,192 @@ def execute_python_isolated(
 ) -> dict:
     exec_id = str(uuid.uuid4())
     start = time.perf_counter()
-
     with tempfile.TemporaryDirectory(prefix="sbx_") as tmpdir:
         script_path = os.path.join(tmpdir, "main.py")
         with open(script_path, "w", encoding="utf-8") as handle:
             handle.write(code)
-
-        # Strict empty environment — ZERO backend or container secrets inherited
-        safe_env = {
+        env = {
+            **_base_safe_env(tmpdir),
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONNOUSERSITE": "1",
             "PYTHONUNBUFFERED": "1",
-            "HOME": tmpdir,
-            "TMPDIR": tmpdir,
         }
+        exit_code, stdout, stderr, trunc, timed_out = _run_step(
+            [sys.executable, "-I", "-S", script_path],
+            cwd=tmpdir,
+            env=env,
+            timeout_s=timeout_s,
+            mem_mb=mem_mb,
+            max_output_bytes=max_output_bytes,
+            apply_as_limit=True,
+        )
+        status = _classify_exit(exit_code, stderr, timed_out=timed_out)
+        if status == "timeout" and not stderr:
+            stderr = f"Execution exceeded timeout limit ({timeout_s}s)."
+        return _result_payload(exec_id, "python", status, stdout, stderr, None if timed_out else exit_code, start, trunc)
 
-        proc: subprocess.Popen | None = None
-        try:
-            proc = subprocess.Popen(
-                [sys.executable, "-I", "-S", script_path],
-                cwd=tmpdir,
-                env=safe_env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                preexec_fn=_make_rlimit_preexec(timeout_s, mem_mb) if sys.platform != "win32" else None,
-            )
-            raw_out, raw_err = proc.communicate(timeout=timeout_s)
-            elapsed_ms = int((time.perf_counter() - start) * 1000)
-            stdout, out_trunc = _sanitize_output(raw_out, max_output_bytes)
-            stderr, err_trunc = _sanitize_output(raw_err, max_output_bytes)
-            exit_code = proc.returncode
 
-            sigxcpu = getattr(signal, "SIGXCPU", None)
-            if exit_code == 0:
-                status = "completed"
-            elif sigxcpu is not None and exit_code == -sigxcpu:
-                status = "timeout"
-                stderr = stderr or f"Execution exceeded timeout limit ({timeout_s}s)."
-            elif "MemoryError" in stderr or exit_code == -9:
-                status = "memory_limit"
-            elif "SyntaxError" in stderr:
-                status = "syntax_error"
-            else:
-                status = "runtime_error"
+def execute_javascript_isolated(
+    code: str,
+    timeout_s: int,
+    mem_mb: int,
+    max_output_bytes: int,
+) -> dict:
+    exec_id = str(uuid.uuid4())
+    start = time.perf_counter()
+    heap_mb = max(32, min(mem_mb // 2, 128))
+    with tempfile.TemporaryDirectory(prefix="sbx_") as tmpdir:
+        script_path = os.path.join(tmpdir, "main.js")
+        with open(script_path, "w", encoding="utf-8") as handle:
+            handle.write(code)
+        env = {
+            **_base_safe_env(tmpdir),
+            "NODE_OPTIONS": "",
+        }
+        # Node/V8 reserves virtual address space >256MB, so enforce strict V8 heap cap
+        # via --max-old-space-size alongside the container cgroup mem_limit.
+        exit_code, stdout, stderr, trunc, timed_out = _run_step(
+            ["node", f"--max-old-space-size={heap_mb}", script_path],
+            cwd=tmpdir,
+            env=env,
+            timeout_s=timeout_s,
+            mem_mb=mem_mb,
+            max_output_bytes=max_output_bytes,
+            apply_as_limit=False,
+            max_procs=32,
+        )
+        status = _classify_exit(exit_code, stderr, timed_out=timed_out)
+        if status == "timeout" and not stderr:
+            stderr = f"Execution exceeded timeout limit ({timeout_s}s)."
+        return _result_payload(exec_id, "javascript", status, stdout, stderr, None if timed_out else exit_code, start, trunc)
 
-            return {
-                "execution_id": exec_id,
-                "status": status,
-                "stdout": stdout,
-                "stderr": stderr,
-                "exit_code": exit_code,
-                "execution_time_ms": elapsed_ms,
-                "language": "python",
-                "truncated": out_trunc or err_trunc,
-            }
-        except subprocess.TimeoutExpired:
-            if proc is not None:
-                try:
-                    if sys.platform != "win32":
-                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                    else:
-                        proc.kill()
-                except ProcessLookupError:
-                    pass
-                raw_out, raw_err = proc.communicate()
-            else:
-                raw_out, raw_err = b"", b""
-            elapsed_ms = int((time.perf_counter() - start) * 1000)
-            stdout, out_trunc = _sanitize_output(raw_out, max_output_bytes)
-            stderr, err_trunc = _sanitize_output(raw_err, max_output_bytes)
-            return {
-                "execution_id": exec_id,
-                "status": "timeout",
-                "stdout": stdout,
-                "stderr": stderr or f"Execution exceeded timeout limit ({timeout_s}s).",
-                "exit_code": None,
-                "execution_time_ms": elapsed_ms,
-                "language": "python",
-                "truncated": out_trunc or err_trunc,
-            }
+
+def execute_c_isolated(
+    code: str,
+    timeout_s: int,
+    mem_mb: int,
+    max_output_bytes: int,
+) -> dict:
+    exec_id = str(uuid.uuid4())
+    start = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="sbx_") as tmpdir:
+        src_path = os.path.join(tmpdir, "main.c")
+        bin_path = os.path.join(tmpdir, "main")
+        with open(src_path, "w", encoding="utf-8") as handle:
+            handle.write(code)
+        env = _base_safe_env(tmpdir)
+
+        # Compile step (relaxed AS limit so gcc/cc1 can run inside container cgroup).
+        c_exit, c_out, c_err, c_trunc, c_to = _run_step(
+            ["gcc", "-O1", "-std=c11", "-Wall", "-o", bin_path, src_path, "-lm"],
+            cwd=tmpdir,
+            env=env,
+            timeout_s=timeout_s,
+            mem_mb=mem_mb,
+            max_output_bytes=max_output_bytes,
+            apply_as_limit=False,
+            max_procs=32,
+        )
+        if c_to or c_exit != 0:
+            status = _classify_exit(c_exit, c_err, timed_out=c_to, compile_step=True)
+            return _result_payload(exec_id, "c", status, c_out, c_err, None if c_to else c_exit, start, c_trunc)
+
+        remaining_s = max(1, timeout_s - int(time.perf_counter() - start))
+        r_exit, r_out, r_err, r_trunc, r_to = _run_step(
+            [bin_path],
+            cwd=tmpdir,
+            env=env,
+            timeout_s=remaining_s,
+            mem_mb=mem_mb,
+            max_output_bytes=max_output_bytes,
+            apply_as_limit=True,
+        )
+        status = _classify_exit(r_exit, r_err, timed_out=r_to)
+        return _result_payload(exec_id, "c", status, r_out, r_err, None if r_to else r_exit, start, r_trunc)
+
+
+def _extract_java_class_name(code: str) -> str:
+    pub_match = _JAVA_PUBLIC_CLASS_RE.search(code)
+    if pub_match:
+        return pub_match.group(1)
+    cls_match = _JAVA_CLASS_RE.search(code)
+    if cls_match:
+        return cls_match.group(1)
+    return "Main"
+
+
+def execute_java_isolated(
+    code: str,
+    timeout_s: int,
+    mem_mb: int,
+    max_output_bytes: int,
+) -> dict:
+    exec_id = str(uuid.uuid4())
+    start = time.perf_counter()
+    class_name = _extract_java_class_name(code)
+    heap_mb = max(32, min(mem_mb // 2, 128))
+    with tempfile.TemporaryDirectory(prefix="sbx_") as tmpdir:
+        src_path = os.path.join(tmpdir, f"{class_name}.java")
+        with open(src_path, "w", encoding="utf-8") as handle:
+            handle.write(code)
+        env = _base_safe_env(tmpdir)
+
+        # JVM reserves >1GB virtual address space; bound heap/metaspace explicitly
+        # alongside container cgroup mem_limit.
+        c_exit, c_out, c_err, c_trunc, c_to = _run_step(
+            ["javac", "-J-Xmx128m", "-J-XX:ActiveProcessorCount=1", src_path],
+            cwd=tmpdir,
+            env=env,
+            timeout_s=timeout_s,
+            mem_mb=mem_mb,
+            max_output_bytes=max_output_bytes,
+            apply_as_limit=False,
+            max_procs=32,
+        )
+        if c_to or c_exit != 0:
+            status = _classify_exit(c_exit, c_err, timed_out=c_to, compile_step=True)
+            return _result_payload(exec_id, "java", status, c_out, c_err, None if c_to else c_exit, start, c_trunc)
+
+        remaining_s = max(1, timeout_s - int(time.perf_counter() - start))
+        r_exit, r_out, r_err, r_trunc, r_to = _run_step(
+            [
+                "java",
+                f"-Xmx{heap_mb}m",
+                "-XX:CompressedClassSpaceSize=32m",
+                "-XX:MaxMetaspaceSize=64m",
+                "-XX:ActiveProcessorCount=1",
+                "-cp",
+                tmpdir,
+                class_name,
+            ],
+            cwd=tmpdir,
+            env=env,
+            timeout_s=remaining_s,
+            mem_mb=mem_mb,
+            max_output_bytes=max_output_bytes,
+            apply_as_limit=False,
+            max_procs=32,
+        )
+        status = _classify_exit(r_exit, r_err, timed_out=r_to)
+        return _result_payload(exec_id, "java", status, r_out, r_err, None if r_to else r_exit, start, r_trunc)
+
+
+def execute_code_isolated(
+    language: str,
+    code: str,
+    timeout_s: int,
+    mem_mb: int,
+    max_output_bytes: int,
+) -> dict:
+    if language == "python":
+        return execute_python_isolated(code, timeout_s, mem_mb, max_output_bytes)
+    if language == "javascript":
+        return execute_javascript_isolated(code, timeout_s, mem_mb, max_output_bytes)
+    if language == "c":
+        return execute_c_isolated(code, timeout_s, mem_mb, max_output_bytes)
+    if language == "java":
+        return execute_java_isolated(code, timeout_s, mem_mb, max_output_bytes)
+    raise ValueError(f"Unsupported language: {language}")
 
 
 def _parse_bounded_int(
@@ -209,7 +424,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self._send_json(200, {"status": "ok", "languages": ["python"]})
+            self._send_json(200, {"status": "ok", "languages": list(SUPPORTED_LANGUAGES)})
             return
         self._send_json(404, {"error": "Not found"})
 
@@ -258,8 +473,9 @@ class SandboxHandler(BaseHTTPRequestHandler):
 
         language = str(payload.get("language", "")).strip().lower()
         code = payload.get("code")
-        if language != "python":
-            self._send_json(400, {"error": "Unsupported language. Only 'python' is enabled."})
+        if language not in SUPPORTED_LANGUAGES:
+            allowed = ", ".join(SUPPORTED_LANGUAGES)
+            self._send_json(400, {"error": f"Unsupported language. Allowed: {allowed}."})
             return
         if not isinstance(code, str) or not code.strip():
             self._send_json(400, {"error": "Code must be a non-empty string."})
@@ -282,7 +498,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": str(exc)})
             return
 
-        result = execute_python_isolated(code, timeout_s, mem_mb, max_out)
+        result = execute_code_isolated(language, code, timeout_s, mem_mb, max_out)
         self._send_json(200, result)
 
 

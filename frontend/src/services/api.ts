@@ -36,7 +36,10 @@ import type {
   ResearchStatusResponse,
   StudyGenerateRequest,
   StudyGenerateResponse,
+  StudyPdfExportRequest,
   StudyStatusResponse,
+  StudySummarizeResponse,
+  StudyVideoExplainerResponse,
   UserProfileResponse,
   UserProfileUpdate,
   VisionAnalyzeResponse,
@@ -486,6 +489,83 @@ export function generateStudyAnswerApi(
     body: JSON.stringify(payload),
     authToken,
   });
+}
+
+export async function exportStudyPdfApi(
+  authToken: string,
+  payload: StudyPdfExportRequest
+): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/study/export-pdf`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${authToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    let message = `PDF export failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      if (data?.error?.message) message = data.error.message;
+    } catch {
+      // keep default
+    }
+    throw new ApiError(message, response.status, "pdf_export_error");
+  }
+  return response.blob();
+}
+
+export async function summarizeStudyApi(
+  authToken: string,
+  payload: { file?: File | null; text?: string; language: "en" | "te" | "both" }
+): Promise<StudySummarizeResponse> {
+  const formData = new FormData();
+  if (payload.file) formData.append("file", payload.file);
+  if (payload.text) formData.append("text", payload.text);
+  formData.append("language", payload.language);
+  const response = await fetch(`${API_BASE_URL}/api/v1/study/summarize`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${authToken}` },
+    body: formData,
+  });
+  if (!response.ok) {
+    let message = `Summarization failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      if (data?.error?.message) message = data.error.message;
+    } catch {
+      // keep default
+    }
+    throw new ApiError(message, response.status, "summarize_error");
+  }
+  return (await response.json()) as StudySummarizeResponse;
+}
+
+export async function generateVideoExplainerApi(
+  authToken: string,
+  file: File,
+  language: "en" | "te" | "both"
+): Promise<StudyVideoExplainerResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("language", language);
+  const response = await fetch(`${API_BASE_URL}/api/v1/study/explain-video`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${authToken}` },
+    body: formData,
+  });
+  if (!response.ok) {
+    let message = `Video explainer generation failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      if (data?.error?.message) message = data.error.message;
+    } catch {
+      // keep default
+    }
+    throw new ApiError(message, response.status, "video_explainer_error");
+  }
+  return (await response.json()) as StudyVideoExplainerResponse;
 }
 
 export function fetchDocumentsStatus(): Promise<DocumentStatusConfigResponse> {

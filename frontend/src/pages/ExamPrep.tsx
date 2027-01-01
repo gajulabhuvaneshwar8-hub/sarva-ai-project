@@ -498,7 +498,7 @@ export default function ExamPrep() {
             onClick={() => setTab(id)}
             className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
               tab === id
-                ? "bg-brand-primary text-white shadow-sm"
+                ? "bg-brand-primary text-white dark:text-zinc-950 shadow-sm"
                 : "text-ink-secondary hover:bg-surface-subtle hover:text-ink-primary"
             }`}
           >
@@ -523,7 +523,7 @@ export default function ExamPrep() {
             <button
               type="button"
               onClick={() => setTab("materials")}
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-hover"
+              className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover"
             >
               <UploadCloud className="h-4 w-4" aria-hidden="true" />
               Upload Study Material
@@ -689,7 +689,7 @@ export default function ExamPrep() {
                 type="button"
                 disabled={uploading}
                 onClick={() => fileRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50"
               >
                 {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
                 {uploading ? "Extracting & Analyzing…" : "Choose PDF / DOCX / PPTX / TXT"}
@@ -780,7 +780,7 @@ export default function ExamPrep() {
                           type="button"
                           disabled={savingTopics}
                           onClick={() => void handleSaveTopics()}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-primary px-4 py-2 text-xs font-semibold text-white"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-primary px-4 py-2 text-xs font-semibold text-white dark:text-zinc-950"
                         >
                           <Save className="h-3.5 w-3.5" />
                           {savingTopics ? "Saving…" : "Save Edited Units"}
@@ -860,7 +860,7 @@ export default function ExamPrep() {
             <button
               type="submit"
               disabled={generating || !genMaterialId || (status !== null && !status.ai_configured)}
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 hover:bg-brand-hover disabled:opacity-50"
             >
               {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
               {generating ? "Generating from PDF…" : "Generate Question Bank"}
@@ -1030,7 +1030,7 @@ export default function ExamPrep() {
                 </button>
               ))}
             </div>
-            <button type="submit" disabled={buildingTest || !mockMatId || mockTypes.length === 0} className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+            <button type="submit" disabled={buildingTest || !mockMatId || mockTypes.length === 0} className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 disabled:opacity-50">
               {buildingTest ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardCheck className="h-4 w-4" />}
               {buildingTest ? "Building Test…" : "Start Mock Test"}
             </button>

@@ -273,7 +273,7 @@ export function ChatComposer({
               type="submit"
               disabled={!canSubmit}
               aria-label={submitLabel}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-brand-primary text-white shadow-sm hover:bg-brand-hover transition-colors disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-brand-primary text-white dark:text-zinc-950 shadow-sm hover:bg-brand-hover transition-colors disabled:cursor-not-allowed disabled:opacity-45"
             >
               <ArrowUp className="h-4 w-4" aria-hidden="true" />
             </button>

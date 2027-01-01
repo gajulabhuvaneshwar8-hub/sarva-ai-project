@@ -456,7 +456,7 @@ export default function Voice() {
                     type="button"
                     onClick={() => void handleStartRecording()}
                     disabled={loading}
-                    className="inline-flex items-center gap-2 rounded-xl border border-brand-primary bg-brand-soft px-4 py-2 text-sm font-semibold text-brand-primary transition-colors hover:bg-brand-primary hover:text-white disabled:opacity-60"
+                    className="inline-flex items-center gap-2 rounded-xl border border-brand-primary bg-brand-soft px-4 py-2 text-sm font-semibold text-brand-primary transition-colors hover:bg-brand-primary hover:text-white dark:hover:text-zinc-950 disabled:opacity-60"
                   >
                     <Mic className="h-4 w-4" aria-hidden="true" />
                     Start Recording
@@ -592,7 +592,7 @@ export default function Voice() {
           <button
             type="submit"
             disabled={loading || isRecording || !file}
-            className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-semibold text-white dark:text-zinc-950 shadow-sm transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
             {loading ? (
               <>

@@ -12,7 +12,7 @@ from app.config import Settings
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_SANDBOX_LANGUAGES = ("python",)
+SUPPORTED_SANDBOX_LANGUAGES = ("python", "javascript", "c", "java")
 MAX_CODE_BYTES = 32_768
 _TEMP_PATH_RE = re.compile(r"(/tmp/sbx_[A-Za-z0-9_]+|[A-Za-z]:\\[^\s'\"]+\\sbx_[A-Za-z0-9_]+)")
 
@@ -66,10 +66,11 @@ def validate_code_submission(language: str, code: str) -> CodeValidationResult:
     """Validate language, payload size, and static Python AST syntax WITHOUT executing code."""
     lang = (language or "").strip().lower()
     if lang not in SUPPORTED_SANDBOX_LANGUAGES:
+        allowed = ", ".join(SUPPORTED_SANDBOX_LANGUAGES)
         return CodeValidationResult(
             valid=False,
             language=lang or "unknown",
-            error_message=f"Unsupported language '{lang}'. Currently supported: python.",
+            error_message=f"Unsupported language '{lang}'. Currently supported: {allowed}.",
         )
 
     if not isinstance(code, str) or not code.strip():
@@ -85,6 +86,10 @@ def validate_code_submission(language: str, code: str) -> CodeValidationResult:
             language=lang,
             error_message=f"Code exceeds maximum allowed size ({MAX_CODE_BYTES} bytes).",
         )
+
+    if lang != "python":
+        # Non-Python syntax is checked inside the isolated sandbox compiler/runtime.
+        return CodeValidationResult(valid=True, language=lang)
 
     try:
         # Static AST parsing only — never executes or compiles bytecode for execution.

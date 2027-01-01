@@ -39,3 +39,56 @@ class StudyGenerateResponse(BaseModel):
     model: str
     tokens_used: int | None = None
     latency_ms: int
+
+
+class StudyPdfSectionItem(BaseModel):
+    heading: str = Field(default="", max_length=200)
+    body: str = Field(default="", max_length=12000)
+    items: list[str] = Field(default_factory=list, max_length=50)
+
+
+class StudyPdfExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=200)
+    subtitle: str | None = Field(default=None, max_length=300)
+    language: Literal["en", "te", "both"] = "both"
+    content_english: str | None = Field(default=None, max_length=20000)
+    content_telugu: str | None = Field(default=None, max_length=20000)
+    additional_info: str | None = Field(default=None, max_length=10000)
+    sections: list[StudyPdfSectionItem] = Field(default_factory=list, max_length=30)
+
+
+class StudySummarizeResponse(BaseModel):
+    source_type: Literal["pdf", "text"]
+    filename: str | None = None
+    language: Literal["en", "te", "both"]
+    tldr: str
+    key_points: list[str]
+    exam_tips: list[str]
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int
+
+
+class VideoExplainerSlideResponse(BaseModel):
+    slide_number: int
+    title: str
+    bullet_points: list[str]
+    narration_script: str
+    audio_base64: str | None = None
+    audio_mime_type: str | None = None
+
+
+class StudyVideoExplainerResponse(BaseModel):
+    title: str
+    filename: str
+    language: Literal["en", "te", "both"]
+    slides: list[VideoExplainerSlideResponse]
+    tts_available: bool
+    tts_note: str | None = None
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int
