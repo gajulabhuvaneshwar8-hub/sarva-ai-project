@@ -286,3 +286,109 @@ def test_video_explainer_voice_mapping_and_prompt_preferences() -> None:
     assert "STRICTLY ENGLISH" in _language_instruction("en", "simple_kid")
     assert "STRICTLY TELUGU" in _language_instruction("te", "simple_kid")
     assert "ENGLISH + TELUGU MIX" in _language_instruction("both", "simple_kid")
+
+
+async def test_study_explain_video_worked_example_and_source_text(
+    async_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    slides_json = json.dumps(
+        {
+            "title": "Quadratic Equations Walkthrough",
+            "slides": [
+                {
+                    "slide_number": 1,
+                    "title": "Solving x^2 - 5x + 6 = 0",
+                    "bullet_points": ["Find two numbers multiplying to 6", "They must add to -5"],
+                    "analogy": "Think of it like unlocking a padlock with two secret numbers.",
+                    "example_problem": "Solve x^2 - 5x + 6 = 0",
+                    "example_steps": [
+                        "Factor into (x - 2)(x - 3) = 0",
+                        "Set x - 2 = 0 -> x = 2",
+                        "Set x - 3 = 0 -> x = 3",
+                    ],
+                    "example_answer": "x = 2 or x = 3",
+                    "narration_script": "Let us solve x squared minus 5x plus 6 step by step.",
+                }
+            ],
+        }
+    )
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(slides_json)
+
+    async def _no_tts(text: str, language: str, explanation_style: str = "simple_kid"):
+        return None
+
+    monkeypatch.setattr(
+        "app.services.study.video_explainer.synthesize_edge_tts_mp3",
+        _no_tts,
+    )
+
+    resp = await async_client.post(
+        "/api/v1/study/explain-video",
+        headers=headers,
+        data={"source_text_input": "Solve x^2 - 5x + 6 = 0 step by step.", "language": "en"},
+    )
+    assert resp.status_code == 200
+    slide = resp.json()["slides"][0]
+    assert slide["example_problem"] == "Solve x^2 - 5x + 6 = 0"
+    assert len(slide["example_steps"]) == 3
+    assert slide["example_answer"] == "x = 2 or x = 3"
+
+
+async def test_study_solve_math_structured_response_and_validation(
+    async_client: AsyncClient,
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    math_json = json.dumps(
+        {
+            "problem_summary": "Find the derivative of x^3 + 2x.",
+            "given": "f(x) = x^3 + 2x",
+            "concept": "Power rule: d/dx(x^n) = n*x^(n-1)",
+            "steps": [
+                "Differentiate x^3 to get 3x^2.",
+                "Differentiate 2x to get 2.",
+                "Combine the terms: 3x^2 + 2.",
+            ],
+            "final_answer": "f'(x) = 3x^2 + 2",
+            "example_check": "At x = 1, slope is 3(1)^2 + 2 = 5.",
+        }
+    )
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(math_json)
+
+    # Unauthenticated -> 401
+    assert (
+        await async_client.post("/api/v1/study/solve-math", data={"problem": "2+2"})
+    ).status_code == 401
+
+    # Empty -> 400
+    assert (
+        await async_client.post("/api/v1/study/solve-math", headers=headers, data={"problem": ""})
+    ).status_code == 400
+
+    # Invalid language -> 422
+    assert (
+        await async_client.post(
+            "/api/v1/study/solve-math",
+            headers=headers,
+            data={"problem": "2+2", "language": "fr"},
+        )
+    ).status_code == 422
+
+    # Valid typed problem -> 200
+    resp = await async_client.post(
+        "/api/v1/study/solve-math",
+        headers=headers,
+        data={"problem": "Differentiate x^3 + 2x", "language": "en"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["source_type"] == "text"
+    assert "Power rule" in data["concept"]
+    assert len(data["steps"]) == 3
+    assert data["final_answer"] == "f'(x) = 3x^2 + 2"
+    assert data["example_check"] is not None

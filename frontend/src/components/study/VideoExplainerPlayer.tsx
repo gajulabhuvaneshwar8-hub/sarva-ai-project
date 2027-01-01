@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Film,
+  FlaskConical,
   Lightbulb,
   Loader2,
   Pause,
   Play,
+  RotateCcw,
   Trash2,
   Upload,
   Volume2,
@@ -18,10 +21,12 @@ import type {
   StudyVideoExplainerResponse,
   VideoExplanationStyle,
 } from "../../types/api";
+import { isBrowserOffline, OFFLINE_CLOUD_MESSAGE } from "../../utils/offlineStorage";
 import { LanguageSelector } from "../common/LanguageSelector";
 import { ErrorState, LoadingSkeleton, StatusBanner } from "../common/StateViews";
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
+const SPEED_OPTIONS = [1, 1.25, 1.5] as const;
 
 const STYLE_OPTIONS: Array<{
   value: VideoExplanationStyle;
@@ -51,20 +56,38 @@ const STYLE_LABELS: Record<VideoExplanationStyle, string> = {
   casual_friend: "Friendly Chat",
 };
 
-export function VideoExplainerPlayer() {
+interface VideoExplainerPlayerProps {
+  initialSourceText?: string | null;
+  onClearInitialSourceText?: () => void;
+}
+
+export function VideoExplainerPlayer({
+  initialSourceText,
+  onClearInitialSourceText,
+}: VideoExplainerPlayerProps = {}) {
   const { accessToken } = useAuth();
   const { language, setLanguage } = usePreferences();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
+  const [sourceText, setSourceText] = useState<string>(initialSourceText ?? "");
   const [explanationStyle, setExplanationStyle] =
     useState<VideoExplanationStyle>("simple_kid");
+  const [playbackRate, setPlaybackRate] = useState<(typeof SPEED_OPTIONS)[number]>(1);
   const [deck, setDeck] = useState<StudyVideoExplainerResponse | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
+  const [slideProgress, setSlideProgress] = useState(1); // 0..1 progress within active slide
   const [isPlaying, setIsPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSourceText) {
+      setSourceText(initialSourceText);
+      setFile(null);
+    }
+  }, [initialSourceText]);
 
   const stopAllAudio = () => {
     if (audioRef.current) {
@@ -82,7 +105,14 @@ export function VideoExplainerPlayer() {
     };
   }, []);
 
-  // Auto-play active slide narration whenever isPlaying or currentIdx changes.
+  // Keep HTML5 audio speed synchronized live.
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate]);
+
+  // Auto-play active slide narration & progressive step reveal clock.
   useEffect(() => {
     if (!deck || !isPlaying) return;
     const slide = deck.slides[currentIdx];
@@ -92,8 +122,12 @@ export function VideoExplainerPlayer() {
     }
 
     stopAllAudio();
+    setSlideProgress(0.05);
+
+    let progressTimer: number | undefined;
 
     const advance = () => {
+      setSlideProgress(1);
       if (currentIdx < deck.slides.length - 1) {
         setCurrentIdx((prev) => prev + 1);
       } else {
@@ -102,31 +136,68 @@ export function VideoExplainerPlayer() {
     };
 
     if (slide.audio_base64 && audioRef.current) {
-      audioRef.current.src = `data:${slide.audio_mime_type || "audio/mpeg"};base64,${slide.audio_base64}`;
-      audioRef.current.onended = advance;
-      audioRef.current.onerror = () => setIsPlaying(false);
-      void audioRef.current.play().catch(() => setIsPlaying(false));
-      return;
+      const audio = audioRef.current;
+      audio.src = `data:${slide.audio_mime_type || "audio/mpeg"};base64,${slide.audio_base64}`;
+      audio.playbackRate = playbackRate;
+      audio.ontimeupdate = () => {
+        if (audio.duration && Number.isFinite(audio.duration)) {
+          setSlideProgress(Math.min(1, audio.currentTime / audio.duration));
+        }
+      };
+      audio.onended = advance;
+      audio.onerror = () => setIsPlaying(false);
+      void audio.play().catch(() => setIsPlaying(false));
+      return () => {
+        audio.ontimeupdate = null;
+        if (progressTimer) window.clearInterval(progressTimer);
+      };
     }
+
+    const totalItems =
+      slide.bullet_points.length +
+      (slide.analogy ? 1 : 0) +
+      (slide.example_steps?.length ?? 0) +
+      (slide.example_answer ? 1 : 0);
+    const estDurationMs = Math.max(4500, totalItems * 1400) / playbackRate;
+    const startMs = Date.now();
+    progressTimer = window.setInterval(() => {
+      const elapsed = Date.now() - startMs;
+      setSlideProgress(Math.min(0.98, elapsed / estDurationMs));
+    }, 120);
 
     if (typeof window !== "undefined" && "speechSynthesis" in window && slide.narration_script) {
       const utt = new SpeechSynthesisUtterance(slide.narration_script);
       utt.lang = deck.language === "te" ? "te-IN" : "en-IN";
-      utt.rate =
+      const baseRate =
         deck.explanation_style === "casual_friend"
           ? 1.04
           : deck.explanation_style === "simple_kid"
             ? 0.98
             : 1.0;
-      utt.onend = advance;
-      utt.onerror = () => setIsPlaying(false);
+      utt.rate = Math.min(2, baseRate * playbackRate);
+      utt.onend = () => {
+        if (progressTimer) window.clearInterval(progressTimer);
+        advance();
+      };
+      utt.onerror = () => {
+        if (progressTimer) window.clearInterval(progressTimer);
+        setIsPlaying(false);
+      };
       window.speechSynthesis.speak(utt);
-      return;
+      return () => {
+        if (progressTimer) window.clearInterval(progressTimer);
+      };
     }
 
-    const fallbackTimer = window.setTimeout(advance, 5500);
-    return () => window.clearTimeout(fallbackTimer);
-  }, [currentIdx, deck, isPlaying]);
+    const fallbackTimer = window.setTimeout(() => {
+      if (progressTimer) window.clearInterval(progressTimer);
+      advance();
+    }, estDurationMs);
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      if (progressTimer) window.clearInterval(progressTimer);
+    };
+  }, [currentIdx, deck, isPlaying, playbackRate]);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
@@ -143,16 +214,22 @@ export function VideoExplainerPlayer() {
     }
     setError(null);
     setFile(selected);
+    setSourceText("");
+    onClearInitialSourceText?.();
   };
 
   const handleGenerate = async (event: FormEvent) => {
     event.preventDefault();
+    if (isBrowserOffline()) {
+      setError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
     if (!accessToken) {
       setError("Please sign in to create a video explainer.");
       return;
     }
-    if (!file) {
-      setError("Please upload a PDF file first.");
+    if (!file && !sourceText.trim()) {
+      setError("Please upload a PDF file or send a Math Solver solution first.");
       return;
     }
     stopAllAudio();
@@ -165,10 +242,13 @@ export function VideoExplainerPlayer() {
         accessToken,
         file,
         language,
-        explanationStyle
+        explanationStyle,
+        sourceText.trim() || undefined
       );
       setDeck(data);
       setCurrentIdx(0);
+      setSlideProgress(0.1);
+      setIsPlaying(true); // Start playing right away like a running video!
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not generate video explainer.");
     } finally {
@@ -182,8 +262,19 @@ export function VideoExplainerPlayer() {
       stopAllAudio();
       setIsPlaying(false);
     } else {
+      if (currentIdx === deck.slides.length - 1 && slideProgress >= 0.99) {
+        setCurrentIdx(0);
+      }
       setIsPlaying(true);
     }
+  };
+
+  const handleReplay = () => {
+    if (!deck) return;
+    stopAllAudio();
+    setCurrentIdx(0);
+    setSlideProgress(0.05);
+    setIsPlaying(true);
   };
 
   const goToSlide = (idx: number) => {
@@ -191,15 +282,43 @@ export function VideoExplainerPlayer() {
     const clamped = Math.max(0, Math.min(deck.slides.length - 1, idx));
     stopAllAudio();
     setCurrentIdx(clamped);
+    setSlideProgress(isPlaying ? 0.05 : 1);
   };
 
   const activeSlide = deck?.slides[currentIdx] ?? null;
-  const progressPercent =
-    deck && deck.slides.length > 0 ? ((currentIdx + 1) / deck.slides.length) * 100 : 0;
+  const totalSlides = deck?.slides.length ?? 0;
+  const overallProgress =
+    totalSlides > 0 ? ((currentIdx + slideProgress) / totalSlides) * 100 : 0;
   const activeStyleLabel = deck?.explanation_style
     ? STYLE_LABELS[deck.explanation_style]
     : STYLE_LABELS[explanationStyle];
   const slideLangAttr = deck?.language === "te" ? "te" : undefined;
+
+  // Progressive step reveal counts based on slideProgress (show all when paused & finished)
+  const bulletCount = activeSlide?.bullet_points.length ?? 0;
+  const exSteps = activeSlide?.example_steps ?? [];
+  const hasExample = Boolean(
+    activeSlide?.example_problem || exSteps.length > 0 || activeSlide?.example_answer
+  );
+  const totalRevealUnits = Math.max(
+    1,
+    bulletCount +
+      (activeSlide?.analogy ? 1 : 0) +
+      (hasExample ? exSteps.length + (activeSlide?.example_answer ? 1 : 0) : 0)
+  );
+  const revealedUnits = isPlaying
+    ? Math.max(1, Math.ceil(slideProgress * totalRevealUnits))
+    : totalRevealUnits;
+
+  const visibleBullets = Math.min(bulletCount, revealedUnits);
+  const showAnalogy = Boolean(activeSlide?.analogy) && revealedUnits > bulletCount;
+  const afterAnalogyUnits = revealedUnits - bulletCount - (activeSlide?.analogy ? 1 : 0);
+  const visibleExampleSteps = hasExample
+    ? Math.max(isPlaying ? 0 : exSteps.length, Math.min(exSteps.length, afterAnalogyUnits))
+    : 0;
+  const showExampleAnswer =
+    Boolean(activeSlide?.example_answer) &&
+    (!isPlaying || afterAnalogyUnits > exSteps.length);
 
   return (
     <div className="space-y-5">
@@ -212,10 +331,10 @@ export function VideoExplainerPlayer() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1">
             <h2 className="text-base font-semibold tracking-tight text-ink-primary">
-              Auto PDF-to-Video Explainer
+              Animated PDF-to-Video Explainer
             </h2>
             <p className="text-xs leading-relaxed text-ink-secondary">
-              Turns any PDF into 4–6 punchy narrated slides with fun analogies and synchronized voiceover.
+              Turns PDFs or Math solutions into an animated running video with progressive steps, worked examples, and voiceover.
             </p>
           </div>
           <LanguageSelector value={language} onChange={setLanguage} size="sm" />
@@ -259,18 +378,43 @@ export function VideoExplainerPlayer() {
           </div>
         </div>
 
-        <label
-          htmlFor="video-explainer-pdf-input"
-          className="flex min-h-[126px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-surface-border bg-surface-bg p-5 text-center transition-colors hover:border-ink-secondary"
-        >
-          <Upload className="h-6 w-6 text-ink-secondary" aria-hidden="true" />
-          <p className="text-sm font-medium text-ink-primary">
-            {file ? file.name : "Click to upload a study PDF (max 10 MB)"}
-          </p>
-          <p className="text-xs text-ink-secondary">
-            Creates 4–6 visual slides with storytelling voice narration
-          </p>
-        </label>
+        {sourceText.trim() && !file ? (
+          <div className="space-y-2 rounded-xl border border-surface-border bg-surface-bg p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-ink-primary">
+                Loaded from Math Solver (ready to animate!)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceText("");
+                  onClearInitialSourceText?.();
+                }}
+                className="inline-flex items-center gap-1 text-xs text-ink-secondary hover:text-ink-primary"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Clear
+              </button>
+            </div>
+            <p className="line-clamp-3 whitespace-pre-wrap text-xs text-ink-secondary">
+              {sourceText}
+            </p>
+          </div>
+        ) : (
+          <label
+            htmlFor="video-explainer-pdf-input"
+            className="flex min-h-[120px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-surface-border bg-surface-bg p-5 text-center transition-colors hover:border-ink-secondary"
+          >
+            <Upload className="h-6 w-6 text-ink-secondary" aria-hidden="true" />
+            <p className="text-sm font-medium text-ink-primary">
+              {file ? file.name : "Click to upload a study PDF (max 10 MB)"}
+            </p>
+            <p className="text-xs text-ink-secondary">
+              Creates 4–6 animated slides with a live worked example &amp; voiceover
+            </p>
+          </label>
+        )}
+
         <input
           ref={fileInputRef}
           id="video-explainer-pdf-input"
@@ -283,7 +427,7 @@ export function VideoExplainerPlayer() {
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            disabled={loading || !file}
+            disabled={loading || (!file && !sourceText.trim())}
             className="inline-flex h-10 items-center gap-2 rounded-xl bg-neutral-900 px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
           >
             {loading ? (
@@ -291,7 +435,7 @@ export function VideoExplainerPlayer() {
             ) : (
               <Film className="h-4 w-4 shrink-0 text-current" aria-hidden="true" />
             )}
-            {loading ? "Creating slides & voiceover…" : "Generate Video Explainer"}
+            {loading ? "Generating animated video…" : "Generate Video Explainer"}
           </button>
 
           {file && (
@@ -325,21 +469,37 @@ export function VideoExplainerPlayer() {
             />
           )}
 
-          {/* Slide Canvas — High-Contrast Minimalist Monochrome */}
+          {/* Running Video Stage */}
           <div
             lang={slideLangAttr}
             className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-inner"
           >
-            {/* Progress hairline */}
-            <div className="h-1 w-full bg-zinc-800" aria-hidden="true">
+            {/* Interactive timeline scrubber bar */}
+            <div
+              role="progressbar"
+              aria-label="Video playback progress"
+              aria-valuenow={Math.round(overallProgress)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="relative h-1.5 w-full cursor-pointer bg-zinc-800"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const target = Math.min(totalSlides - 1, Math.floor(ratio * totalSlides));
+                goToSlide(target);
+              }}
+            >
               <div
-                className="h-full bg-white transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
+                className="h-full bg-white transition-all duration-150"
+                style={{ width: `${overallProgress}%` }}
               />
             </div>
 
-            <div className="flex min-h-[320px] flex-col justify-between p-5 sm:min-h-[360px] sm:p-8">
-              {/* Top metadata bar */}
+            <div
+              key={currentIdx}
+              className="video-slide-enter flex min-h-[340px] flex-col justify-between p-5 sm:min-h-[380px] sm:p-8"
+            >
+              {/* Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="truncate font-medium text-zinc-300">{deck.title}</span>
@@ -348,13 +508,13 @@ export function VideoExplainerPlayer() {
                   </span>
                 </div>
                 <span className="shrink-0 rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white">
-                  {currentIdx + 1} / {deck.slides.length}
+                  {currentIdx + 1} / {totalSlides}
                 </span>
               </div>
 
-              {/* Core Slide Content */}
-              <div className="my-7 space-y-5">
-                <div className="space-y-3">
+              {/* Animated Content Stage */}
+              <div className="my-6 space-y-5">
+                <div className="space-y-2.5">
                   <h3 className="text-2xl font-bold leading-snug tracking-tight text-white sm:text-3xl">
                     {activeSlide.title}
                   </h3>
@@ -362,43 +522,99 @@ export function VideoExplainerPlayer() {
                 </div>
 
                 {activeSlide.bullet_points.length > 0 && (
-                  <ul className="space-y-3 text-sm leading-relaxed text-zinc-200 sm:text-base">
-                    {activeSlide.bullet_points.map((bp, i) => (
-                      <li key={i} className="flex items-start gap-3">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900 font-mono text-[11px] font-semibold text-white">
-                          {i + 1}
-                        </span>
-                        <span>{bp}</span>
-                      </li>
-                    ))}
+                  <ul className="space-y-2.5 text-sm leading-relaxed sm:text-base">
+                    {activeSlide.bullet_points.map((bp, i) => {
+                      const visible = i < visibleBullets;
+                      const activeNow = isPlaying && i === visibleBullets - 1 && !showAnalogy;
+                      return (
+                        <li
+                          key={i}
+                          className={`flex items-start gap-3 rounded-lg px-2 py-1 transition-all duration-300 ${
+                            visible ? "video-step-enter opacity-100" : "opacity-15"
+                          } ${activeNow ? "bg-white/10 text-white" : "text-zinc-200"}`}
+                        >
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-zinc-600 bg-zinc-900 font-mono text-[11px] font-semibold text-white">
+                            {i + 1}
+                          </span>
+                          <span>{bp}</span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
 
                 {activeSlide.analogy && (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-zinc-800 border-l-2 border-l-white bg-zinc-900/90 px-4 py-3 text-sm leading-relaxed text-zinc-100">
-                    <Lightbulb
-                      className="mt-0.5 h-4 w-4 shrink-0 text-white"
-                      aria-hidden="true"
-                    />
+                  <div
+                    className={`flex items-start gap-2.5 rounded-xl border border-zinc-800 border-l-2 border-l-white bg-zinc-900/90 px-4 py-3 text-sm leading-relaxed text-zinc-100 transition-opacity duration-300 ${
+                      showAnalogy ? "video-step-enter opacity-100" : "opacity-20"
+                    }`}
+                  >
+                    <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-white" aria-hidden="true" />
                     <p>{activeSlide.analogy}</p>
+                  </div>
+                )}
+
+                {/* Dedicated Live Worked Example Stage */}
+                {hasExample && (
+                  <div className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-900/90 p-4">
+                    <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+                      <FlaskConical className="h-3.5 w-3.5 text-white" aria-hidden="true" />
+                      <span>Live Worked Example</span>
+                    </div>
+
+                    {activeSlide.example_problem && (
+                      <p className="text-sm font-semibold text-white">
+                        {activeSlide.example_problem}
+                      </p>
+                    )}
+
+                    {exSteps.length > 0 && (
+                      <ol className="space-y-2">
+                        {exSteps.map((st, idx) => {
+                          const stepVisible = idx < visibleExampleSteps;
+                          const stepCurrent = isPlaying && idx === visibleExampleSteps - 1 && !showExampleAnswer;
+                          return (
+                            <li
+                              key={idx}
+                              className={`flex items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-xs leading-relaxed sm:text-sm transition-all duration-300 ${
+                                stepVisible ? "video-step-enter opacity-100" : "opacity-15"
+                              } ${stepCurrent ? "bg-white/15 text-white font-medium" : "text-zinc-200"}`}
+                            >
+                              <span className="font-mono text-[11px] font-bold text-zinc-400">
+                                S{idx + 1}
+                              </span>
+                              <span>{st}</span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+
+                    {activeSlide.example_answer && (
+                      <div
+                        className={`flex items-center gap-2 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-black sm:text-sm transition-opacity duration-300 ${
+                          showExampleAnswer ? "video-step-enter opacity-100" : "opacity-15"
+                        }`}
+                      >
+                        <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{activeSlide.example_answer}</span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
               {/* Narration Caption */}
               <div className="flex items-start gap-2 rounded-xl border border-zinc-800/90 bg-zinc-900/70 px-4 py-2.5 text-xs leading-relaxed text-zinc-300">
-                <Volume2
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400"
-                  aria-hidden="true"
-                />
+                <Volume2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 <p className="min-w-0 flex-1">{activeSlide.narration_script}</p>
               </div>
             </div>
           </div>
 
-          {/* Player Controls */}
+          {/* Running Video Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => goToSlide(currentIdx - 1)}
@@ -422,7 +638,7 @@ export function VideoExplainerPlayer() {
                 ) : (
                   <>
                     <Play className="h-3.5 w-3.5 shrink-0 text-current" aria-hidden="true" />
-                    Play Explainer
+                    Play
                   </>
                 )}
               </button>
@@ -430,12 +646,44 @@ export function VideoExplainerPlayer() {
               <button
                 type="button"
                 onClick={() => goToSlide(currentIdx + 1)}
-                disabled={currentIdx === deck.slides.length - 1}
+                disabled={currentIdx === totalSlides - 1}
                 aria-label="Next slide"
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-surface-border bg-surface-bg text-ink-primary transition-colors hover:bg-surface-subtle disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4 text-current" aria-hidden="true" />
               </button>
+
+              <button
+                type="button"
+                onClick={handleReplay}
+                aria-label="Replay video from start"
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-surface-border bg-surface-bg px-2.5 text-xs font-medium text-ink-primary hover:bg-surface-subtle"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Replay</span>
+              </button>
+
+              <div
+                role="group"
+                aria-label="Playback speed"
+                className="inline-flex items-center rounded-lg border border-surface-border bg-surface-subtle p-0.5 text-[11px] font-semibold"
+              >
+                {SPEED_OPTIONS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    aria-pressed={playbackRate === spd}
+                    onClick={() => setPlaybackRate(spd)}
+                    className={`rounded-md px-2 py-1 transition-colors ${
+                      playbackRate === spd
+                        ? "bg-neutral-900 text-white dark:bg-white dark:text-black"
+                        : "text-ink-secondary hover:text-ink-primary"
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5" role="group" aria-label="Slide selector">

@@ -80,6 +80,9 @@ class VideoExplainerSlideResponse(BaseModel):
     title: str
     bullet_points: list[str]
     analogy: str | None = None
+    example_problem: str | None = None
+    example_steps: list[str] = Field(default_factory=list)
+    example_answer: str | None = None
     narration_script: str
     audio_base64: str | None = None
     audio_mime_type: str | None = None
@@ -94,6 +97,22 @@ class StudyVideoExplainerResponse(BaseModel):
     slides: list[VideoExplainerSlideResponse]
     tts_available: bool
     tts_note: str | None = None
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int
+
+
+class StudyMathSolveResponse(BaseModel):
+    problem_summary: str
+    given: str
+    concept: str
+    steps: list[str]
+    final_answer: str
+    example_check: str | None = None
+    language: Literal["en", "te", "both"]
+    source_type: Literal["text", "image"]
+    filename: str | None = None
     provider: str
     model: str
     tokens_used: int | None = None

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  Calculator,
   Check,
   Copy,
   Download,
@@ -27,6 +28,7 @@ import type { StudyGenerateResponse, StudyStatusResponse } from "../types/api";
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
+import { MathSolver } from "../components/study/MathSolver";
 import { StudySummarizer } from "../components/study/StudySummarizer";
 import { VideoExplainerPlayer } from "../components/study/VideoExplainerPlayer";
 import {
@@ -57,7 +59,8 @@ export default function StudyAssistant() {
   const { accessToken } = useAuth();
   const { language, setLanguage } = usePreferences();
 
-  const [activeTab, setActiveTab] = useState<"generator" | "summarizer" | "video">("generator");
+  const [activeTab, setActiveTab] = useState<"generator" | "summarizer" | "math" | "video">("generator");
+  const [videoPrefillText, setVideoPrefillText] = useState<string | null>(null);
   const [pdfLang, setPdfLang] = useState<"en" | "te" | "both">(language);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [track, setTrack] = useState<"btech" | "mba">("btech");
@@ -231,6 +234,7 @@ export default function StudyAssistant() {
           [
             { id: "generator", label: "Study Generator", icon: GraduationCap },
             { id: "summarizer", label: "Smart Summarizer", icon: FileText },
+            { id: "math", label: "Math Solver", icon: Calculator },
             { id: "video", label: "PDF-to-Video Explainer", icon: Film },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
@@ -242,11 +246,11 @@ export default function StudyAssistant() {
             onClick={() => setActiveTab(id)}
             className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
               activeTab === id
-                ? "bg-brand-primary text-white dark:text-zinc-950 shadow-sm"
+                ? "bg-neutral-900 text-white shadow-sm dark:bg-white dark:text-black"
                 : "text-ink-secondary hover:bg-surface-subtle hover:text-ink-primary"
             }`}
           >
-            <Icon className="h-4 w-4" aria-hidden="true" />
+            <Icon className="h-4 w-4 shrink-0 text-current" aria-hidden="true" />
             {label}
           </button>
         ))}
@@ -254,8 +258,18 @@ export default function StudyAssistant() {
 
       {activeTab === "summarizer" ? (
         <StudySummarizer />
+      ) : activeTab === "math" ? (
+        <MathSolver
+          onSendToVideo={(text) => {
+            setVideoPrefillText(text);
+            setActiveTab("video");
+          }}
+        />
       ) : activeTab === "video" ? (
-        <VideoExplainerPlayer />
+        <VideoExplainerPlayer
+          initialSourceText={videoPrefillText}
+          onClearInitialSourceText={() => setVideoPrefillText(null)}
+        />
       ) : (
         <>
 

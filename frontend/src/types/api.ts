@@ -554,6 +554,9 @@ export interface VideoExplainerSlide {
   title: string;
   bullet_points: string[];
   analogy?: string | null;
+  example_problem?: string | null;
+  example_steps?: string[];
+  example_answer?: string | null;
   narration_script: string;
   audio_base64: string | null;
   audio_mime_type: string | null;
@@ -568,6 +571,22 @@ export interface StudyVideoExplainerResponse {
   slides: VideoExplainerSlide[];
   tts_available: boolean;
   tts_note: string | null;
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
+export interface StudyMathSolveResponse {
+  problem_summary: string;
+  given: string;
+  concept: string;
+  steps: string[];
+  final_answer: string;
+  example_check: string | null;
+  language: "en" | "te" | "both";
+  source_type: "text" | "image";
+  filename: string | null;
   provider: string;
   model: string;
   tokens_used: number | null;

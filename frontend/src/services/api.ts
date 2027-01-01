@@ -36,6 +36,7 @@ import type {
   ResearchStatusResponse,
   StudyGenerateRequest,
   StudyGenerateResponse,
+  StudyMathSolveResponse,
   StudyPdfExportRequest,
   StudyStatusResponse,
   StudySummarizeResponse,
@@ -593,15 +594,19 @@ export async function summarizeStudyApi(
 
 export async function generateVideoExplainerApi(
   authToken: string,
-  file: File,
+  file: File | null,
   language: "en" | "te" | "both",
-  explanationStyle: "simple_kid" | "exam_focused" | "casual_friend" = "simple_kid"
+  explanationStyle: "simple_kid" | "exam_focused" | "casual_friend" = "simple_kid",
+  sourceTextInput?: string
 ): Promise<StudyVideoExplainerResponse> {
   if (isBrowserOffline()) {
     throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
   }
   const formData = new FormData();
-  formData.append("file", file);
+  if (file) formData.append("file", file);
+  if (sourceTextInput && sourceTextInput.trim()) {
+    formData.append("source_text_input", sourceTextInput.trim());
+  }
   formData.append("language", language);
   formData.append("explanation_style", explanationStyle);
   let response: Response;
@@ -628,6 +633,45 @@ export async function generateVideoExplainerApi(
     throw new ApiError(message, response.status, "video_explainer_error");
   }
   return (await response.json()) as StudyVideoExplainerResponse;
+}
+
+export async function solveMathProblemApi(
+  authToken: string,
+  payload: { problem?: string; file?: File | null; language: "en" | "te" | "both" }
+): Promise<StudyMathSolveResponse> {
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+  const formData = new FormData();
+  if (payload.file) formData.append("file", payload.file);
+  if (payload.problem && payload.problem.trim()) {
+    formData.append("problem", payload.problem.trim());
+  }
+  formData.append("language", payload.language);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/study/solve-math`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    let message = `Math solver failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      if (data?.error?.message) message = data.error.message;
+    } catch {
+      // keep default
+    }
+    throw new ApiError(message, response.status, "math_solver_error");
+  }
+  return (await response.json()) as StudyMathSolveResponse;
 }
 
 export function fetchDocumentsStatus(): Promise<DocumentStatusConfigResponse> {

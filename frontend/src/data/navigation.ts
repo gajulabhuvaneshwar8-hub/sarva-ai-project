@@ -43,22 +43,6 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     phase: "Phase 6",
   },
   {
-    id: "vision",
-    label: "Vision AI",
-    path: "/vision",
-    icon: Eye,
-    section: "tools",
-    phase: "Live",
-  },
-  {
-    id: "voice",
-    label: "Voice AI",
-    path: "/voice",
-    icon: Mic,
-    section: "tools",
-    phase: "Live",
-  },
-  {
     id: "study",
     label: "Study Assistant",
     path: "/study",
