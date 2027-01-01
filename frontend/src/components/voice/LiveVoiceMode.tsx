@@ -142,7 +142,7 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
     }
   }, []);
 
-  const startListeningRef = useRef<() => void>(() => {});
+  const startListeningRef = useRef<() => void>(() => { });
 
   const speakResponse = useCallback(
     async (text: string) => {
@@ -444,11 +444,10 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
                 type="button"
                 aria-pressed={language === opt.value}
                 onClick={() => setLanguage(opt.value)}
-                className={`rounded-full px-3 py-1 transition-colors ${
-                  language === opt.value
-                    ? "bg-white text-black"
-                    : "text-zinc-400 hover:text-white"
-                }`}
+                className={`rounded-full px-3 py-1 transition-colors ${language === opt.value
+                  ? "bg-white text-black"
+                  : "text-zinc-400 hover:text-white"
+                  }`}
               >
                 {opt.label}
               </button>
@@ -503,15 +502,14 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
           )}
 
           <span
-            className={`flex h-36 w-36 items-center justify-center rounded-full bg-white text-black shadow-2xl transition-transform sm:h-44 sm:w-44 ${
-              phase === "listening"
-                ? "voice-orb-listen"
-                : phase === "speaking"
-                  ? "voice-orb-speak"
-                  : phase === "paused" || phase === "error"
-                    ? "opacity-60"
-                    : ""
-            }`}
+            className={`flex h-36 w-36 items-center justify-center rounded-full bg-white text-black shadow-2xl transition-transform sm:h-44 sm:w-44 ${phase === "listening"
+              ? "voice-orb-listen"
+              : phase === "speaking"
+                ? "voice-orb-speak"
+                : phase === "paused" || phase === "error"
+                  ? "opacity-60"
+                  : ""
+              }`}
           >
             <AudioLines className="h-12 w-12 text-black" aria-hidden="true" />
           </span>
@@ -562,11 +560,10 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
           onClick={handleToggleMute}
           aria-pressed={muted}
           aria-label={muted ? "Unmute microphone" : "Mute microphone"}
-          className={`inline-flex h-12 w-12 items-center justify-center rounded-full border transition-colors ${
-            muted
-              ? "border-white bg-white text-black"
-              : "border-zinc-700 bg-zinc-900 text-white hover:bg-zinc-800"
-          }`}
+          className={`inline-flex h-12 w-12 items-center justify-center rounded-full border transition-colors ${muted
+            ? "border-white bg-white text-black"
+            : "border-zinc-700 bg-zinc-900 text-white hover:bg-zinc-800"
+            }`}
         >
           {muted ? <MicOff className="h-5 w-5" aria-hidden="true" /> : <Mic className="h-5 w-5" aria-hidden="true" />}
         </button>

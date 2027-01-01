@@ -283,15 +283,27 @@ def test_video_explainer_voice_mapping_and_prompt_preferences() -> None:
         _resolve_slide_range,
         _style_instruction,
     )
-    from app.services.voice.tts import pick_voice_candidates
+    from app.services.voice.tts import (
+        _PROSODY_BY_STYLE,
+        _prepare_warm_speech_text,
+        pick_voice_candidates,
+    )
 
     assert _pick_voice("en", "simple_kid") == "en-IN-NeerjaExpressiveNeural"
     assert _pick_voice("en", "exam_focused") == "en-IN-NeerjaExpressiveNeural"
     assert _pick_voice("en", "casual_friend") == "en-IN-NeerjaExpressiveNeural"
-    assert pick_voice_candidates("en") == ("en-IN-NeerjaExpressiveNeural", "en-IN-NeerjaNeural")
+    assert pick_voice_candidates("en") == (
+        "en-IN-NeerjaExpressiveNeural",
+        "en-IN-NeerjaNeural",
+        "en-US-AriaNeural",
+    )
     assert _pick_voice("te", "simple_kid") == "te-IN-ShrutiNeural"
     assert _pick_voice("te", "casual_friend") == "te-IN-ShrutiNeural"
     assert _pick_voice("both", "simple_kid") == "en-IN-NeerjaExpressiveNeural"
+    assert _PROSODY_BY_STYLE["simple_kid"] == ("-3%", "+6Hz")
+    assert _PROSODY_BY_STYLE["casual_friend"] == ("-1%", "+4Hz")
+    assert _PROSODY_BY_STYLE["exam_focused"] == ("+0%", "+2Hz")
+    assert "," in _prepare_warm_speech_text("Think about this... it is like magic — simple!")
 
     assert _resolve_slide_range("short", 5000) == (5, 6)
     assert _resolve_slide_range("medium", 5000) == (8, 10)
