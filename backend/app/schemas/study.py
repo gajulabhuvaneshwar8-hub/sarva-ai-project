@@ -72,10 +72,14 @@ class StudySummarizeResponse(BaseModel):
     latency_ms: int
 
 
+ExplanationStyle = Literal["simple_kid", "exam_focused", "casual_friend"]
+
+
 class VideoExplainerSlideResponse(BaseModel):
     slide_number: int
     title: str
     bullet_points: list[str]
+    analogy: str | None = None
     narration_script: str
     audio_base64: str | None = None
     audio_mime_type: str | None = None
@@ -85,6 +89,8 @@ class StudyVideoExplainerResponse(BaseModel):
     title: str
     filename: str
     language: Literal["en", "te", "both"]
+    explanation_style: ExplanationStyle = "simple_kid"
+    voice_used: str | None = None
     slides: list[VideoExplainerSlideResponse]
     tts_available: bool
     tts_note: str | None = None

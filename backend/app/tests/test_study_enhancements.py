@@ -199,22 +199,24 @@ async def test_study_explain_video_slides_and_tts_fallback(
             "slides": [
                 {
                     "slide_number": 1,
-                    "title": "What is Photosynthesis?",
-                    "bullet_points": ["Converts sunlight to food", "Happens in leaves"],
-                    "narration_script": "Photosynthesis is how plants make food from sunlight.",
+                    "title": "How Leaves Cook Food!",
+                    "bullet_points": ["Sunlight powers the leaf kitchen", "Turns light into sugar"],
+                    "analogy": "Think of it like a tiny solar-powered kitchen inside every green leaf!",
+                    "narration_script": "Imagine every green leaf is a tiny kitchen cooking food with sunlight!",
                 },
                 {
                     "slide_number": 2,
-                    "title": "Key Inputs",
+                    "title": "3 Simple Ingredients",
                     "bullet_points": ["Sunlight", "Water", "Carbon Dioxide"],
-                    "narration_script": "Plants need sunlight, water, and carbon dioxide.",
+                    "analogy": "Think of it like baking a cake — you need all three ingredients together.",
+                    "narration_script": "Just like baking a cake, plants mix sunlight, water, and air.",
                 },
             ],
         }
     )
     app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(slides_json)
 
-    async def _no_tts(text: str, language: str):
+    async def _no_tts(text: str, language: str, explanation_style: str = "simple_kid"):
         return None
 
     monkeypatch.setattr(
@@ -223,6 +225,7 @@ async def test_study_explain_video_slides_and_tts_fallback(
     )
 
     pdf_bytes = _make_sample_pdf()
+    # Default explanation_style -> simple_kid
     resp = await async_client.post(
         "/api/v1/study/explain-video",
         headers=headers,
@@ -232,7 +235,54 @@ async def test_study_explain_video_slides_and_tts_fallback(
     assert resp.status_code == 200
     body = resp.json()
     assert body["title"] == "Photosynthesis Basics"
+    assert body["explanation_style"] == "simple_kid"
+    assert body["voice_used"] == "en-IN-NeerjaNeural"
     assert len(body["slides"]) == 2
+    assert body["slides"][0]["analogy"].startswith("Think of it like")
     assert body["slides"][0]["audio_base64"] is None
     assert body["tts_available"] is False
     assert body["tts_note"] is not None
+
+    # Explicit explanation_style + Telugu voice selection
+    te_resp = await async_client.post(
+        "/api/v1/study/explain-video",
+        headers=headers,
+        files={"file": ("bio.pdf", pdf_bytes, "application/pdf")},
+        data={"language": "te", "explanation_style": "casual_friend"},
+    )
+    assert te_resp.status_code == 200
+    te_body = te_resp.json()
+    assert te_body["explanation_style"] == "casual_friend"
+    assert te_body["voice_used"] == "te-IN-MohanNeural"
+
+    # Invalid explanation_style -> 422
+    bad_style = await async_client.post(
+        "/api/v1/study/explain-video",
+        headers=headers,
+        files={"file": ("bio.pdf", pdf_bytes, "application/pdf")},
+        data={"language": "en", "explanation_style": "invalid_mode"},
+    )
+    assert bad_style.status_code == 422
+
+
+def test_video_explainer_voice_mapping_and_prompt_preferences() -> None:
+    from app.services.study.video_explainer import (
+        _language_instruction,
+        _pick_voice,
+        _style_instruction,
+    )
+
+    assert _pick_voice("en", "simple_kid") == "en-IN-NeerjaNeural"
+    assert _pick_voice("en", "exam_focused") == "en-IN-NeerjaNeural"
+    assert _pick_voice("en", "casual_friend") == "en-IN-PrabhatNeural"
+    assert _pick_voice("te", "simple_kid") == "te-IN-ShrutiNeural"
+    assert _pick_voice("te", "casual_friend") == "te-IN-MohanNeural"
+    assert _pick_voice("both", "simple_kid") == "en-IN-NeerjaNeural"
+
+    assert "10-year-old" in _style_instruction("simple_kid")
+    assert "BTech / MBA" in _style_instruction("exam_focused")
+    assert "best friend" in _style_instruction("casual_friend")
+
+    assert "STRICTLY ENGLISH" in _language_instruction("en", "simple_kid")
+    assert "STRICTLY TELUGU" in _language_instruction("te", "simple_kid")
+    assert "ENGLISH + TELUGU MIX" in _language_instruction("both", "simple_kid")

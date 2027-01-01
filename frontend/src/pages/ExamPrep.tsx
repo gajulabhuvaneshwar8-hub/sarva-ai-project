@@ -23,6 +23,12 @@ import { usePreferences } from "../contexts/PreferencesContext";
 import { useToast } from "../contexts/ToastContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
+  cacheExamPrepSnapshot,
+  isBrowserOffline,
+  OFFLINE_CLOUD_MESSAGE,
+  readCachedExamPrepSnapshot,
+} from "../utils/offlineStorage";
+import {
   addBookmarkApi,
   deleteBookmarkApi,
   deleteExamMaterialApi,
@@ -144,6 +150,27 @@ export default function ExamPrep() {
   const [attemptResult, setAttemptResult] = useState<MockTestAttemptResponse | null>(null);
 
   const loadAll = useCallback(async () => {
+    const hydrateFromCache = () => {
+      const cached = readCachedExamPrepSnapshot();
+      if (!cached) return false;
+      setMaterials(cached.materials);
+      setBanks(cached.banks);
+      setMockTests(cached.mockTests);
+      setBookmarks(cached.bookmarks);
+      setProgress(cached.progress);
+      const firstReady = cached.materials.find((m) => m.status === "ready");
+      if (firstReady) {
+        setGenMaterialId((prev) => prev || firstReady.id);
+        setMockMatId((prev) => prev || firstReady.id);
+      }
+      return true;
+    };
+
+    if (isBrowserOffline()) {
+      const ok = hydrateFromCache();
+      setPageError(ok ? null : OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
     if (!accessToken) return;
     setLoadingInit(true);
     setPageError(null);
@@ -160,13 +187,27 @@ export default function ExamPrep() {
       setMockTests(mts);
       setBookmarks(bms);
       setProgress(prog);
+      cacheExamPrepSnapshot({
+        materials: mats,
+        banks: qbs,
+        mockTests: mts,
+        bookmarks: bms,
+        progress: prog,
+      });
       const firstReady = mats.find((m) => m.status === "ready");
       if (firstReady) {
         setGenMaterialId((prev) => prev || firstReady.id);
         setMockMatId((prev) => prev || firstReady.id);
       }
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Could not load Exam Preparation workspace.");
+      const ok = hydrateFromCache();
+      if (!ok) {
+        setPageError(
+          err instanceof Error
+            ? err.message
+            : "Could not load Exam Preparation workspace."
+        );
+      }
     } finally {
       setLoadingInit(false);
     }

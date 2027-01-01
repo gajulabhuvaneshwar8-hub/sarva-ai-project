@@ -11,9 +11,15 @@ import {
 import { useAuth } from "../../contexts/AuthContext";
 import { usePreferences } from "../../contexts/PreferencesContext";
 import { exportStudyPdfApi, summarizeStudyApi } from "../../services/api";
+import {
+  cacheSummary,
+  extractLocalSummaryAndKeywords,
+  isBrowserOffline,
+  OFFLINE_CLOUD_MESSAGE,
+} from "../../utils/offlineStorage";
 import type { StudySummarizeResponse } from "../../types/api";
 import { LanguageSelector } from "../common/LanguageSelector";
-import { ErrorState, LoadingSkeleton } from "../common/StateViews";
+import { ErrorState, LoadingSkeleton, StatusBanner } from "../common/StateViews";
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
@@ -26,6 +32,8 @@ export function StudySummarizer() {
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<StudySummarizeResponse | null>(null);
+  const [offlineKeywords, setOfflineKeywords] = useState<string[]>([]);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,10 +62,6 @@ export function StudySummarizer() {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!accessToken) {
-      setError("Please sign in to summarize study material.");
-      return;
-    }
     if (inputMode === "pdf" && !file) {
       setError("Please upload a PDF file first.");
       return;
@@ -67,8 +71,50 @@ export function StudySummarizer() {
       return;
     }
 
+    // Offline graceful fallback: run local sentence-scoring & keyword extraction on pasted text.
+    if (isBrowserOffline()) {
+      setError(null);
+      if (inputMode === "pdf") {
+        setResult(null);
+        setOfflineKeywords([]);
+        setOfflineNotice(null);
+        setError(OFFLINE_CLOUD_MESSAGE);
+        return;
+      }
+      const local = extractLocalSummaryAndKeywords(text.trim());
+      const offlineResult: StudySummarizeResponse = {
+        source_type: "text",
+        filename: null,
+        language,
+        tldr: local.tldr,
+        key_points: local.keyPoints,
+        exam_tips:
+          local.keywords.length > 0
+            ? [`Key terms to remember: ${local.keywords.join(", ")}`]
+            : [],
+        provider: "local",
+        model: "on-device-extractive",
+        tokens_used: null,
+        latency_ms: 0,
+      };
+      setResult(offlineResult);
+      setOfflineKeywords(local.keywords);
+      setOfflineNotice(
+        "Generated offline using on-device text analysis. Reconnect for live AI summaries."
+      );
+      cacheSummary({ ...offlineResult, source_type: "text" }, local.keywords);
+      return;
+    }
+
+    if (!accessToken) {
+      setError("Please sign in to summarize study material.");
+      return;
+    }
+
     setLoading(true);
     setError(null);
+    setOfflineNotice(null);
+    setOfflineKeywords([]);
     setResult(null);
     try {
       const data = await summarizeStudyApi(accessToken, {
@@ -77,6 +123,7 @@ export function StudySummarizer() {
         language,
       });
       setResult(data);
+      cacheSummary(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Summarization failed.");
     } finally {
@@ -232,6 +279,13 @@ export function StudySummarizer() {
 
       {!loading && result && (
         <section className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-6 shadow-sm">
+          {offlineNotice && (
+            <StatusBanner
+              tone="info"
+              title="On-device offline summary"
+              description={offlineNotice}
+            />
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border pb-3">
             <div className="space-y-0.5">
               <h3 className="text-sm font-semibold text-ink-primary">Summary</h3>
@@ -273,6 +327,22 @@ export function StudySummarizer() {
                   <li key={i}>{pt}</li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {offlineKeywords.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+                Keywords:
+              </span>
+              {offlineKeywords.map((kw) => (
+                <span
+                  key={kw}
+                  className="rounded-full border border-surface-border bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-ink-primary"
+                >
+                  {kw}
+                </span>
+              ))}
             </div>
           )}
 

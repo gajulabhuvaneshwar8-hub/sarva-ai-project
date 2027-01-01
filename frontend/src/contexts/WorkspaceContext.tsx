@@ -14,6 +14,13 @@ import {
   fetchConversations,
   streamChatMessage,
 } from "../services/api";
+import {
+  cacheConversations,
+  isBrowserOffline,
+  OFFLINE_CLOUD_MESSAGE,
+  readCachedConversations,
+  readCachedSavedAnswers,
+} from "../utils/offlineStorage";
 import type { ConversationResponse, MessageResponse } from "../types/api";
 import type {
   AttachedFileItem,
@@ -74,20 +81,42 @@ function mapConversation(conv: ConversationResponse, messages: ChatMessageData[]
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { accessToken } = useAuth();
-  const [conversations, setConversations] = useState<ConversationDraft[]>([]);
+  const [conversations, setConversations] = useState<ConversationDraft[]>(() =>
+    readCachedConversations()
+  );
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [stagedFiles, setStagedFiles] = useState<AttachedFileItem[]>([]);
-  const [savedAnswers] = useState<ChatMessageData[]>([]);
+  const [savedAnswers] = useState<ChatMessageData[]>(() =>
+    readCachedSavedAnswers().map((item) => ({
+      id: item.id,
+      role: "assistant" as const,
+      content: item.content,
+      createdAt: item.savedAt,
+    }))
+  );
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (conversations.length > 0) {
+      cacheConversations(conversations);
+    }
+  }, [conversations]);
 
   const refreshConversations = useCallback(async () => {
     if (!accessToken) {
-      setConversations([]);
-      setActiveConversationId(null);
+      if (!isBrowserOffline()) {
+        setConversations([]);
+        setActiveConversationId(null);
+      }
+      return;
+    }
+    if (isBrowserOffline()) {
+      const cached = readCachedConversations();
+      if (cached.length > 0) setConversations(cached);
       return;
     }
     setLoadingConversations(true);
@@ -98,6 +127,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         return items.map((c) => mapConversation(c, existingMap.get(c.id) ?? []));
       });
     } catch (err) {
+      const cached = readCachedConversations();
+      if (cached.length > 0) {
+        setConversations(cached);
+      }
       console.error("Failed to load conversations:", err);
     } finally {
       setLoadingConversations(false);
@@ -112,7 +145,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (id: string | null) => {
       setChatError(null);
       setActiveConversationId(id);
-      if (!id || !accessToken) return;
+      if (!id || !accessToken || isBrowserOffline()) return;
 
       setLoadingMessages(true);
       fetchConversationDetail(accessToken, id)
@@ -147,6 +180,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     async (prompt: string, language: LanguagePreference, domain?: string) => {
       const trimmed = prompt.trim();
       if (!trimmed) return;
+      if (isBrowserOffline()) {
+        setChatError(OFFLINE_CLOUD_MESSAGE);
+        return;
+      }
       if (!accessToken) {
         setChatError("Please sign in to send messages.");
         return;

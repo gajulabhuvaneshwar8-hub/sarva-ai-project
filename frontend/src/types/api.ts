@@ -547,10 +547,13 @@ export interface StudySummarizeResponse {
   latency_ms: number;
 }
 
+export type VideoExplanationStyle = "simple_kid" | "exam_focused" | "casual_friend";
+
 export interface VideoExplainerSlide {
   slide_number: number;
   title: string;
   bullet_points: string[];
+  analogy?: string | null;
   narration_script: string;
   audio_base64: string | null;
   audio_mime_type: string | null;
@@ -560,6 +563,8 @@ export interface StudyVideoExplainerResponse {
   title: string;
   filename: string;
   language: "en" | "te" | "both";
+  explanation_style?: VideoExplanationStyle;
+  voice_used?: string | null;
   slides: VideoExplainerSlide[];
   tts_available: boolean;
   tts_note: string | null;

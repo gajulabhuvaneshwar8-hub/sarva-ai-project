@@ -52,6 +52,8 @@ import type {
   WeatherStatusResponse,
 } from "../types/api";
 
+import { OFFLINE_CLOUD_MESSAGE, isBrowserOffline } from "../utils/offlineStorage";
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
 export class ApiError extends Error {
@@ -78,6 +80,10 @@ export interface ApiFetchOptions extends RequestInit {
 }
 
 export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise<T> {
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+
   const { authToken, headers, ...rest } = init ?? {};
   const mergedHeaders: Record<string, string> = {
     "Content-Type": "application/json",
@@ -87,10 +93,18 @@ export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise
     mergedHeaders.Authorization = `Bearer ${authToken}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...rest,
-    headers: mergedHeaders,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...rest,
+      headers: mergedHeaders,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
@@ -207,15 +221,28 @@ export async function streamChatMessage(
   handlers: StreamChatHandlers,
   signal?: AbortSignal
 ): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
 
   if (!response.ok || !response.body) {
     let message = `Request failed with status ${response.status}`;
@@ -495,14 +522,25 @@ export async function exportStudyPdfApi(
   authToken: string,
   payload: StudyPdfExportRequest
 ): Promise<Blob> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/study/export-pdf`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/study/export-pdf`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
   if (!response.ok) {
     let message = `PDF export failed with status ${response.status}`;
     try {
@@ -520,15 +558,26 @@ export async function summarizeStudyApi(
   authToken: string,
   payload: { file?: File | null; text?: string; language: "en" | "te" | "both" }
 ): Promise<StudySummarizeResponse> {
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
   const formData = new FormData();
   if (payload.file) formData.append("file", payload.file);
   if (payload.text) formData.append("text", payload.text);
   formData.append("language", payload.language);
-  const response = await fetch(`${API_BASE_URL}/api/v1/study/summarize`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${authToken}` },
-    body: formData,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/study/summarize`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
   if (!response.ok) {
     let message = `Summarization failed with status ${response.status}`;
     try {
@@ -545,16 +594,29 @@ export async function summarizeStudyApi(
 export async function generateVideoExplainerApi(
   authToken: string,
   file: File,
-  language: "en" | "te" | "both"
+  language: "en" | "te" | "both",
+  explanationStyle: "simple_kid" | "exam_focused" | "casual_friend" = "simple_kid"
 ): Promise<StudyVideoExplainerResponse> {
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
   const formData = new FormData();
   formData.append("file", file);
   formData.append("language", language);
-  const response = await fetch(`${API_BASE_URL}/api/v1/study/explain-video`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${authToken}` },
-    body: formData,
-  });
+  formData.append("explanation_style", explanationStyle);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/study/explain-video`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
   if (!response.ok) {
     let message = `Video explainer generation failed with status ${response.status}`;
     try {
@@ -683,13 +745,24 @@ export async function analyzeImageApi(
     formData.append("prompt", payload.prompt.trim());
   }
 
-  const response = await fetch(`${API_BASE_URL}/api/v1/vision/analyze`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: formData,
-  });
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/vision/analyze`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     let message = `Image analysis failed with status ${response.status}`;
@@ -733,13 +806,24 @@ export async function processVoiceAudioApi(
     formData.append("prompt", payload.prompt.trim());
   }
 
-  const response = await fetch(`${API_BASE_URL}/api/v1/voice/transcribe-and-respond`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: formData,
-  });
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/voice/transcribe-and-respond`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     let message = `Voice processing failed with status ${response.status}`;

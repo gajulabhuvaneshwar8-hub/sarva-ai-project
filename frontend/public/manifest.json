@@ -1,0 +1,27 @@
+{
+  "name": "SarvaAI — One AI. Every Question. Every Language.",
+  "short_name": "SarvaAI",
+  "description": "Bilingual English & Telugu AI assistant for study, coding, research, and agriculture — works offline with saved data.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#09090B",
+  "background_color": "#09090B",
+  "categories": ["education", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -44,7 +44,11 @@ from app.services.study.summarizer import (
     extract_text_from_pdf_bytes,
     summarize_content,
 )
-from app.services.study.video_explainer import build_video_explainer
+from app.services.study.video_explainer import (
+    ALLOWED_EXPLANATION_STYLES,
+    DEFAULT_EXPLANATION_STYLE,
+    build_video_explainer,
+)
 
 router = APIRouter(
     prefix="/study",
@@ -301,15 +305,23 @@ async def study_summarize(
 async def study_explain_video(
     file: UploadFile = File(...),
     language: str = Form(default="both"),
+    explanation_style: str = Form(default=DEFAULT_EXPLANATION_STYLE),
     _auth_user: AuthenticatedUser = Depends(get_current_user),
     provider: LLMProvider = Depends(get_study_llm_provider),
 ) -> StudyVideoExplainerResponse:
-    """Convert an uploaded PDF into 4-6 narrated explainer slides (lightweight edge-tts MP3)."""
+    """Convert an uploaded PDF into 4-6 engaging narrated explainer slides (lightweight edge-tts MP3)."""
     clean_lang = (language or "both").strip().lower()
     if clean_lang not in _ALLOWED_LANGS:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Unsupported language. Allowed values: en, te, both.",
+        )
+
+    clean_style = (explanation_style or DEFAULT_EXPLANATION_STYLE).strip().lower()
+    if clean_style not in ALLOWED_EXPLANATION_STYLES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unsupported explanation_style. Allowed values: simple_kid, exam_focused, casual_friend.",
         )
 
     raw = await file.read(MAX_PDF_UPLOAD_BYTES + 1)
@@ -343,6 +355,7 @@ async def study_explain_video(
             source_text=source_text,
             filename=filename,
             language=clean_lang,
+            explanation_style=clean_style,
         )
     except ProviderNotConfiguredError as exc:
         raise HTTPException(
@@ -364,11 +377,14 @@ async def study_explain_video(
         title=res.title,
         filename=res.filename,
         language=res.language,  # type: ignore[arg-type]
+        explanation_style=res.explanation_style,  # type: ignore[arg-type]
+        voice_used=res.voice_used,
         slides=[
             VideoExplainerSlideResponse(
                 slide_number=s.slide_number,
                 title=s.title,
                 bullet_points=s.bullet_points,
+                analogy=s.analogy,
                 narration_script=s.narration_script,
                 audio_base64=s.audio_base64,
                 audio_mime_type=s.audio_mime_type,

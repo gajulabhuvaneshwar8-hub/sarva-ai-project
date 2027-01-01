@@ -14,6 +14,11 @@ import { useAuth } from "../contexts/AuthContext";
 import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
+  cacheStudyNote,
+  isBrowserOffline,
+  OFFLINE_CLOUD_MESSAGE,
+} from "../utils/offlineStorage";
+import {
   exportStudyPdfApi,
   fetchStudyStatus,
   generateStudyAnswerApi,
@@ -106,6 +111,11 @@ export default function StudyAssistant() {
       setValidationError("Please enter at least 3 characters for your topic or question.");
       return;
     }
+    if (isBrowserOffline()) {
+      setValidationError(null);
+      setApiError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
     if (!accessToken) {
       setApiError("Please sign in to generate study answers.");
       return;
@@ -124,6 +134,7 @@ export default function StudyAssistant() {
         language_preference: language,
       });
       setResult(data);
+      cacheStudyNote(data);
     } catch (err) {
       setResult(null);
       setApiError(
