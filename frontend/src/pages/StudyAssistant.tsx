@@ -11,13 +11,16 @@ import {
   GraduationCap,
   ListChecks,
   Loader2,
+  Network,
   RotateCcw,
+  Route,
   Sparkles,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
+  cacheMindMap,
   cacheStudyNote,
   isBrowserOffline,
   OFFLINE_CLOUD_MESSAGE,
@@ -25,11 +28,13 @@ import {
 import {
   exportStudyPdfApi,
   fetchStudyStatus,
+  generateMindMapApi,
   generateStudyAnswerApi,
   predictExamQuestionsApi,
 } from "../services/api";
 import type {
   StudyGenerateResponse,
+  StudyMindMapResponse,
   StudyPredictQuestionsResponse,
   StudyStatusResponse,
 } from "../types/api";
@@ -37,6 +42,8 @@ import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
 import { MathSolver } from "../components/study/MathSolver";
+import { MindMapViewer } from "../components/study/MindMapViewer";
+import { RoadmapMap } from "../components/study/RoadmapMap";
 import { StudySummarizer } from "../components/study/StudySummarizer";
 import { VideoExplainerPlayer } from "../components/study/VideoExplainerPlayer";
 import {
@@ -67,8 +74,10 @@ export default function StudyAssistant() {
   const { accessToken } = useAuth();
   const { language, setLanguage } = usePreferences();
 
-  const [activeTab, setActiveTab] = useState<"generator" | "summarizer" | "math" | "video">("generator");
+  const [activeTab, setActiveTab] = useState<"generator" | "summarizer" | "math" | "video" | "roadmap">("generator");
   const [videoPrefillText, setVideoPrefillText] = useState<string | null>(null);
+  const [mindMap, setMindMap] = useState<StudyMindMapResponse | null>(null);
+  const [generatingMap, setGeneratingMap] = useState(false);
   const [pdfLang, setPdfLang] = useState<"en" | "te" | "both">(language);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [track, setTrack] = useState<"btech" | "mba">("btech");
@@ -205,6 +214,40 @@ export default function StudyAssistant() {
     }
   };
 
+  const handleGenerateMindMap = async () => {
+    const trimmedTopic = topic.trim();
+    const source = result
+      ? [result.topic, result.sections.english ?? "", result.sections.telugu ?? ""].join("\n")
+      : trimmedTopic;
+    if (!source || source.length < 3) {
+      setValidationError("Enter a topic (at least 3 characters) to generate a mind map.");
+      return;
+    }
+    if (isBrowserOffline()) {
+      setApiError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
+    if (!accessToken) {
+      setApiError("Please sign in to generate a mind map.");
+      return;
+    }
+    setValidationError(null);
+    setApiError(null);
+    setGeneratingMap(true);
+    try {
+      const data = await generateMindMapApi(accessToken, {
+        topicOrText: source,
+        language,
+      });
+      setMindMap(data);
+      cacheMindMap(data);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not generate mind map.");
+    } finally {
+      setGeneratingMap(false);
+    }
+  };
+
   const handleDownloadPredictedPdf = async () => {
     if (!accessToken || !predicted) return;
     setExportingPdf(true);
@@ -325,6 +368,7 @@ export default function StudyAssistant() {
             { id: "summarizer", label: "Smart Summarizer", icon: FileText },
             { id: "math", label: "Math Solver", icon: Calculator },
             { id: "video", label: "PDF-to-Video Explainer", icon: Film },
+            { id: "roadmap", label: "Roadmap", icon: Route },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -359,6 +403,8 @@ export default function StudyAssistant() {
           initialSourceText={videoPrefillText}
           onClearInitialSourceText={() => setVideoPrefillText(null)}
         />
+      ) : activeTab === "roadmap" ? (
+        <RoadmapMap />
       ) : (
         <>
 
@@ -557,6 +603,20 @@ export default function StudyAssistant() {
               {predicting ? "Predicting…" : "Predict Exam Questions"}
             </button>
 
+            <button
+              type="button"
+              onClick={() => void handleGenerateMindMap()}
+              disabled={generatingMap || loading || (status !== null && !status.configured)}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-surface-border bg-surface-bg px-5 text-sm font-semibold text-ink-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {generatingMap ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Network className="h-4 w-4" aria-hidden="true" />
+              )}
+              {generatingMap ? "Mapping…" : "Generate Mind Map"}
+            </button>
+
             <span className="text-xs text-ink-secondary">
               {track === "btech" ? "BTech" : "MBA"} · {mode}
             </span>
@@ -565,6 +625,8 @@ export default function StudyAssistant() {
       </form>
 
       {apiError && <ErrorState title="Could not generate study answer" message={apiError} />}
+
+      {mindMap && <MindMapViewer data={mindMap} />}
 
       {predicted && (
         <section

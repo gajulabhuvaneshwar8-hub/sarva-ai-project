@@ -681,6 +681,55 @@ export interface CodeDryRunResponse {
   final_output: string;
 }
 
+export interface MindMapRoot {
+  id: string;
+  label: string;
+  summary: string;
+  example: string;
+}
+
+export interface MindMapNode {
+  id: string;
+  parent_id: string;
+  label: string;
+  summary: string;
+  formula_or_key_term: string;
+  example: string;
+}
+
+export interface StudyMindMapResponse {
+  root: MindMapRoot;
+  nodes: MindMapNode[];
+  language: "en" | "te" | "both";
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
+export interface RoadmapMilestone {
+  id: string;
+  phase_title: string;
+  week_range: string;
+  description: string;
+  skills: string[];
+  practice_task: string;
+  mini_project_idea: string;
+}
+
+export interface StudyRoadmapResponse {
+  goal: string;
+  overview: string;
+  total_weeks: number;
+  current_level: "beginner" | "intermediate";
+  milestones: RoadmapMilestone[];
+  language: "en" | "te" | "both";
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
 export interface DocumentStatusConfigResponse {
   ai_configured: boolean;
   ai_provider: string;

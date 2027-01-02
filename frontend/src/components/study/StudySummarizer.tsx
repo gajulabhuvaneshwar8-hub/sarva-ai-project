@@ -10,6 +10,7 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  Network,
   RotateCw,
   Sigma,
   Sparkles,
@@ -20,12 +21,14 @@ import { useAuth } from "../../contexts/AuthContext";
 import { usePreferences } from "../../contexts/PreferencesContext";
 import {
   exportStudyPdfApi,
+  generateMindMapApi,
   generateQuickQuizApi,
   generateStudyFlashcardsApi,
   summarizeStudyApi,
 } from "../../services/api";
 import {
   cacheFlashcardDeck,
+  cacheMindMap,
   cacheQuickQuiz,
   cacheSummary,
   extractLocalSummaryAndKeywords,
@@ -35,9 +38,11 @@ import {
 import type {
   FlashcardItem,
   QuickQuizQuestion,
+  StudyMindMapResponse,
   StudySummarizeResponse,
   SummaryDepth,
 } from "../../types/api";
+import { MindMapViewer } from "./MindMapViewer";
 import { LanguageSelector } from "../common/LanguageSelector";
 import { ErrorState, LoadingSkeleton, StatusBanner } from "../common/StateViews";
 
@@ -74,6 +79,9 @@ export function StudySummarizer() {
   const [quiz, setQuiz] = useState<QuickQuizQuestion[]>([]);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [loadingQuiz, setLoadingQuiz] = useState(false);
+
+  const [mindMap, setMindMap] = useState<StudyMindMapResponse | null>(null);
+  const [loadingMindMap, setLoadingMindMap] = useState(false);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
@@ -281,6 +289,32 @@ export function StudySummarizer() {
       setError(err instanceof Error ? err.message : "Could not generate quiz.");
     } finally {
       setLoadingQuiz(false);
+    }
+  };
+
+  const handleGenerateMindMap = async () => {
+    if (!result) return;
+    if (isBrowserOffline()) {
+      setError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
+    if (!accessToken) {
+      setError("Please sign in to generate a mind map.");
+      return;
+    }
+    setLoadingMindMap(true);
+    setError(null);
+    try {
+      const data = await generateMindMapApi(accessToken, {
+        topicOrText: buildStudyTextFromResult(),
+        language: result.language,
+      });
+      setMindMap(data);
+      cacheMindMap(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate mind map.");
+    } finally {
+      setLoadingMindMap(false);
     }
   };
 
@@ -606,7 +640,23 @@ export function StudySummarizer() {
               )}
               {loadingQuiz ? "Building Quiz…" : "Quick Quiz (5 MCQs)"}
             </button>
+
+            <button
+              type="button"
+              onClick={() => void handleGenerateMindMap()}
+              disabled={loadingMindMap}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-surface-border bg-surface-bg px-4 text-xs font-semibold text-ink-primary transition-colors hover:bg-surface-subtle disabled:opacity-50"
+            >
+              {loadingMindMap ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Network className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {loadingMindMap ? "Mapping…" : "Generate Mind Map"}
+            </button>
           </div>
+
+          {mindMap && <MindMapViewer data={mindMap} />}
 
           {/* Interactive Flip Flashcards */}
           {flashcards.length > 0 && flashcards[cardIdx] && (

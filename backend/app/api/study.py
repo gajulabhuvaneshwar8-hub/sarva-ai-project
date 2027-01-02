@@ -10,8 +10,11 @@ from app.api.chat import get_ai_orchestrator
 from app.config import Settings, get_settings
 from app.schemas.study import (
     FlashcardItemResponse,
+    MindMapNodeResponse,
+    MindMapRootResponse,
     PredictedExamQuestionResponse,
     QuickQuizQuestionResponse,
+    RoadmapMilestoneResponse,
     SimilarProblemRequest,
     SimilarProblemResponse,
     StudyFlashcardsRequest,
@@ -19,10 +22,13 @@ from app.schemas.study import (
     StudyGenerateRequest,
     StudyGenerateResponse,
     StudyMathSolveResponse,
+    StudyMindMapResponse,
     StudyPdfExportRequest,
     StudyPredictQuestionsResponse,
     StudyQuickQuizRequest,
     StudyQuickQuizResponse,
+    StudyRoadmapRequest,
+    StudyRoadmapResponse,
     StudyStatusResponse,
     StudySummarizeResponse,
     StudyVideoExplainerResponse,
@@ -49,6 +55,8 @@ from app.services.study.math_solver import (
 )
 from app.services.study.study_tools import (
     generate_flashcards,
+    generate_learning_roadmap,
+    generate_mind_map,
     generate_quick_quiz,
     predict_exam_questions,
 )
@@ -797,6 +805,165 @@ async def study_predict_questions(
         essay_10_marks=[
             PredictedExamQuestionResponse(question=q.question, answer_key=q.answer_key)
             for q in res.essay_10_marks
+        ],
+        language=res.language,  # type: ignore[arg-type]
+        provider=res.provider,
+        model=res.model,
+        tokens_used=res.tokens_used,
+        latency_ms=res.latency_ms,
+    )
+
+
+@router.post(
+    "/mind-map",
+    response_model=StudyMindMapResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
+async def study_mind_map(
+    file: UploadFile | None = File(default=None),
+    topic_or_text: str = Form(default=""),
+    language: str = Form(default="both"),
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
+    provider: LLMProvider = Depends(get_study_llm_provider),
+) -> StudyMindMapResponse:
+    """Generate a hierarchical 2-3 level interactive Mind Map / Concept Map."""
+    clean_lang = (language or "both").strip().lower()
+    if clean_lang not in _ALLOWED_LANGS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unsupported language. Allowed values: en, te, both.",
+        )
+
+    fallback_title = "Concept Map"
+    source_text = topic_or_text.strip()
+    if file is not None and file.filename:
+        raw = await file.read(MAX_PDF_UPLOAD_BYTES + 1)
+        try:
+            filename, source_text = extract_text_from_pdf_bytes(
+                filename=file.filename,
+                content_type=file.content_type,
+                data=raw,
+                max_bytes=MAX_PDF_UPLOAD_BYTES,
+            )
+            fallback_title = filename.rsplit(".", 1)[0]
+        except StudyPayloadTooLargeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=str(exc),
+            ) from exc
+        except StudyInputValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+    elif len(source_text) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter a topic/text or upload a PDF to build a mind map.",
+        )
+    else:
+        fallback_title = source_text[:60]
+
+    if not provider.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI provider is not configured on the server.",
+        )
+    try:
+        res = await generate_mind_map(
+            provider=provider,
+            source_text=source_text,
+            language=clean_lang,
+            fallback_title=fallback_title,
+        )
+    except ProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Mind map generation timed out.",
+        ) from exc
+    except ProviderRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Mind map generation failed due to an upstream AI provider error.",
+        ) from exc
+
+    return StudyMindMapResponse(
+        root=MindMapRootResponse(
+            id=res.root.id,
+            label=res.root.label,
+            summary=res.root.summary,
+            example=res.root.example,
+        ),
+        nodes=[
+            MindMapNodeResponse(
+                id=n.id,
+                parent_id=n.parent_id,
+                label=n.label,
+                summary=n.summary,
+                formula_or_key_term=n.formula_or_key_term,
+                example=n.example,
+            )
+            for n in res.nodes
+        ],
+        language=res.language,  # type: ignore[arg-type]
+        provider=res.provider,
+        model=res.model,
+        tokens_used=res.tokens_used,
+        latency_ms=res.latency_ms,
+    )
+
+
+@router.post(
+    "/roadmap",
+    response_model=StudyRoadmapResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
+async def study_roadmap(
+    payload: StudyRoadmapRequest,
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
+    provider: LLMProvider = Depends(get_study_llm_provider),
+) -> StudyRoadmapResponse:
+    """Generate a structured 4-6 station GPS-style career or learning roadmap."""
+    if not provider.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI provider is not configured on the server.",
+        )
+    try:
+        res = await generate_learning_roadmap(
+            provider=provider,
+            goal=payload.goal,
+            current_level=payload.current_level,
+            timeline_weeks=payload.timeline_weeks,
+            language=payload.language,
+        )
+    except ProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Roadmap generation timed out.",
+        ) from exc
+    except ProviderRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Roadmap generation failed due to an upstream AI provider error.",
+        ) from exc
+
+    return StudyRoadmapResponse(
+        goal=res.goal,
+        overview=res.overview,
+        total_weeks=res.total_weeks,
+        current_level=res.current_level,  # type: ignore[arg-type]
+        milestones=[
+            RoadmapMilestoneResponse(
+                id=m.id,
+                phase_title=m.phase_title,
+                week_range=m.week_range,
+                description=m.description,
+                skills=m.skills,
+                practice_task=m.practice_task,
+                mini_project_idea=m.mini_project_idea,
+            )
+            for m in res.milestones
         ],
         language=res.language,  # type: ignore[arg-type]
         provider=res.provider,

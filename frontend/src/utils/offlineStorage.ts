@@ -2,6 +2,8 @@ import type {
   FlashcardItem,
   QuickQuizQuestion,
   StudyGenerateResponse,
+  StudyMindMapResponse,
+  StudyRoadmapResponse,
   StudySummarizeResponse,
 } from "../types/api";
 import type { ConversationDraft } from "../types/app";
@@ -25,6 +27,8 @@ const KEYS = {
   flashcards: "sarvaai-offline-flashcards-v1",
   quickQuizzes: "sarvaai-offline-quick-quizzes-v1",
   formulaSheet: "sarvaai-offline-formula-sheet-v1",
+  mindMaps: "sarvaai-offline-mind-maps-v1",
+  roadmap: "sarvaai-offline-roadmap-v1",
 } as const;
 
 const MAX_CONVERSATIONS = 25;
@@ -341,6 +345,54 @@ export function removeFormulaSheetEntry(id: string): void {
     KEYS.formulaSheet,
     readFormulaSheet().filter((item) => item.id !== id)
   );
+}
+
+/* ---------- Offline Mind Maps & Roadmaps ---------- */
+
+export interface CachedMindMapItem {
+  id: string;
+  savedAt: string;
+  map: StudyMindMapResponse;
+}
+
+export function cacheMindMap(map: StudyMindMapResponse): CachedMindMapItem {
+  const entry: CachedMindMapItem = {
+    id: makeId("mm"),
+    savedAt: new Date().toISOString(),
+    map,
+  };
+  const prev = safeRead<CachedMindMapItem[]>(KEYS.mindMaps, []);
+  const deduped = (Array.isArray(prev) ? prev : []).filter(
+    (item) => item.map.root.label.toLowerCase() !== map.root.label.toLowerCase()
+  );
+  safeWrite(KEYS.mindMaps, [entry, ...deduped].slice(0, 15));
+  return entry;
+}
+
+export function readCachedMindMaps(): CachedMindMapItem[] {
+  const data = safeRead<unknown>(KEYS.mindMaps, []);
+  return Array.isArray(data) ? (data as CachedMindMapItem[]) : [];
+}
+
+export interface CachedRoadmapState {
+  savedAt: string;
+  roadmap: StudyRoadmapResponse;
+  completedIds: string[];
+}
+
+export function saveRoadmapState(
+  roadmap: StudyRoadmapResponse,
+  completedIds: string[]
+): void {
+  safeWrite(KEYS.roadmap, {
+    savedAt: new Date().toISOString(),
+    roadmap,
+    completedIds,
+  } satisfies CachedRoadmapState);
+}
+
+export function readRoadmapState(): CachedRoadmapState | null {
+  return safeRead<CachedRoadmapState | null>(KEYS.roadmap, null);
 }
 
 /* ---------- Offline On-Device Summarizer & Keyword Extractor ---------- */

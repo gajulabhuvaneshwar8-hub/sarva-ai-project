@@ -214,3 +214,61 @@ class StudyPredictQuestionsResponse(BaseModel):
     model: str
     tokens_used: int | None = None
     latency_ms: int
+
+
+class MindMapRootResponse(BaseModel):
+    id: str
+    label: str
+    summary: str
+    example: str
+
+
+class MindMapNodeResponse(BaseModel):
+    id: str
+    parent_id: str
+    label: str
+    summary: str
+    formula_or_key_term: str
+    example: str
+
+
+class StudyMindMapResponse(BaseModel):
+    root: MindMapRootResponse
+    nodes: list[MindMapNodeResponse]
+    language: Literal["en", "te", "both"]
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int
+
+
+class StudyRoadmapRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal: str = Field(..., min_length=2, max_length=250)
+    current_level: Literal["beginner", "intermediate"] = "beginner"
+    timeline_weeks: int = Field(default=4, ge=1, le=52)
+    language: Literal["en", "te", "both"] = "both"
+
+
+class RoadmapMilestoneResponse(BaseModel):
+    id: str
+    phase_title: str
+    week_range: str
+    description: str
+    skills: list[str]
+    practice_task: str
+    mini_project_idea: str
+
+
+class StudyRoadmapResponse(BaseModel):
+    goal: str
+    overview: str
+    total_weeks: int
+    current_level: Literal["beginner", "intermediate"]
+    milestones: list[RoadmapMilestoneResponse]
+    language: Literal["en", "te", "both"]
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int

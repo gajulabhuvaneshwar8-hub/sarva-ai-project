@@ -612,6 +612,121 @@ async def test_study_flashcards_quiz_similar_predict_and_code_dry_run(
     assert dr["steps"][1]["variables"]["b"] == "3"
 
 
+async def test_study_mind_map_and_roadmap(async_client: AsyncClient) -> None:
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    # Unauthenticated -> 401
+    assert (
+        await async_client.post("/api/v1/study/mind-map", data={"topic_or_text": "DBMS"})
+    ).status_code == 401
+    assert (
+        await async_client.post("/api/v1/study/roadmap", json={"goal": "Data Analyst"})
+    ).status_code == 401
+
+    # 1. Mind Map
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(
+        json.dumps(
+            {
+                "root": {
+                    "id": "root",
+                    "label": "DBMS Normalization",
+                    "summary": "Organizing tables to cut redundancy.",
+                    "example": "Splitting Student & Course tables.",
+                },
+                "nodes": [
+                    {
+                        "id": "n1",
+                        "parent_id": "root",
+                        "label": "1NF",
+                        "summary": "Atomic values in every cell.",
+                        "formula_or_key_term": "No repeating groups",
+                        "example": "One phone number per row.",
+                    },
+                    {
+                        "id": "n2",
+                        "parent_id": "n1",
+                        "label": "2NF",
+                        "summary": "Remove partial dependencies.",
+                        "formula_or_key_term": "Full PK dependency",
+                        "example": "Separate order items from products.",
+                    },
+                    {
+                        "id": "n3",
+                        "parent_id": "missing_parent",
+                        "label": "3NF",
+                        "summary": "Remove transitive dependencies.",
+                        "formula_or_key_term": "No non-key -> non-key",
+                        "example": "Zip code in City lookup table.",
+                    },
+                ],
+            }
+        )
+    )
+    mm_resp = await async_client.post(
+        "/api/v1/study/mind-map",
+        headers=headers,
+        data={"topic_or_text": "DBMS Normalization", "language": "en"},
+    )
+    assert mm_resp.status_code == 200
+    mm = mm_resp.json()
+    assert mm["root"]["label"] == "DBMS Normalization"
+    assert len(mm["nodes"]) == 3
+    # Unknown parent_id safely reparents to root
+    assert mm["nodes"][2]["parent_id"] == "root"
+
+    # Empty mind-map -> 400
+    assert (
+        await async_client.post("/api/v1/study/mind-map", headers=headers, data={"topic_or_text": ""})
+    ).status_code == 400
+
+    # 2. Career & Learning Roadmap
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(
+        json.dumps(
+            {
+                "goal": "Full-Stack Developer",
+                "overview": "4-week practical path to shipping web apps.",
+                "total_weeks": 4,
+                "milestones": [
+                    {
+                        "id": "m1",
+                        "phase_title": "HTML, CSS & JS Foundations",
+                        "week_range": "Week 1",
+                        "description": "Core web layout and async JS.",
+                        "skills": ["HTML", "CSS", "JavaScript"],
+                        "practice_task": "Build a responsive portfolio page.",
+                        "mini_project_idea": "Task Tracker UI",
+                    },
+                    {
+                        "id": "m2",
+                        "phase_title": "React & APIs",
+                        "week_range": "Week 2",
+                        "description": "Components, hooks, and REST fetch.",
+                        "skills": ["React", "TypeScript", "REST"],
+                        "practice_task": "Connect a weather dashboard.",
+                        "mini_project_idea": "Notes App",
+                    },
+                ],
+            }
+        )
+    )
+    rm_resp = await async_client.post(
+        "/api/v1/study/roadmap",
+        headers=headers,
+        json={
+            "goal": "Full-Stack Developer",
+            "current_level": "beginner",
+            "timeline_weeks": 4,
+            "language": "en",
+        },
+    )
+    assert rm_resp.status_code == 200
+    rm = rm_resp.json()
+    assert rm["goal"] == "Full-Stack Developer"
+    assert rm["total_weeks"] == 4
+    assert len(rm["milestones"]) == 2
+
+
 async def test_study_explain_video_worked_example_and_source_text(
     async_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

@@ -39,9 +39,11 @@ import type {
   StudyGenerateRequest,
   StudyGenerateResponse,
   StudyMathSolveResponse,
+  StudyMindMapResponse,
   StudyPdfExportRequest,
   StudyPredictQuestionsResponse,
   StudyQuickQuizResponse,
+  StudyRoadmapResponse,
   StudyStatusResponse,
   StudySummarizeResponse,
   StudyVideoExplainerResponse,
@@ -762,6 +764,61 @@ export function dryRunCodeApi(
   payload: { language: string; code: string; language_preference: "en" | "te" | "both" }
 ): Promise<CodeDryRunResponse> {
   return apiFetch<CodeDryRunResponse>("/api/v1/code/dry-run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    authToken,
+  });
+}
+
+export async function generateMindMapApi(
+  authToken: string,
+  payload: { topicOrText?: string; file?: File | null; language: "en" | "te" | "both" }
+): Promise<StudyMindMapResponse> {
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+  const formData = new FormData();
+  if (payload.file) formData.append("file", payload.file);
+  if (payload.topicOrText && payload.topicOrText.trim()) {
+    formData.append("topic_or_text", payload.topicOrText.trim());
+  }
+  formData.append("language", payload.language);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/study/mind-map`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    let message = `Mind map generation failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      if (data?.error?.message) message = data.error.message;
+    } catch {
+      // keep default
+    }
+    throw new ApiError(message, response.status, "mind_map_error");
+  }
+  return (await response.json()) as StudyMindMapResponse;
+}
+
+export function generateRoadmapApi(
+  authToken: string,
+  payload: {
+    goal: string;
+    current_level: "beginner" | "intermediate";
+    timeline_weeks: number;
+    language: "en" | "te" | "both";
+  }
+): Promise<StudyRoadmapResponse> {
+  return apiFetch<StudyRoadmapResponse>("/api/v1/study/roadmap", {
     method: "POST",
     body: JSON.stringify(payload),
     authToken,
