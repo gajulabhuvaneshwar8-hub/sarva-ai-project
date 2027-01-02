@@ -216,11 +216,11 @@ async def test_study_explain_video_slides_and_tts_fallback(
     )
     app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(slides_json)
 
-    async def _no_tts(text: str, language: str, explanation_style: str = "simple_kid"):
+    async def _no_tts(text: str, language: str, explanation_style: str = "simple_kid", settings=None):
         return None
 
     monkeypatch.setattr(
-        "app.services.study.video_explainer.synthesize_edge_tts_mp3",
+        "app.services.study.video_explainer.synthesize_slide_audio",
         _no_tts,
     )
 
@@ -395,6 +395,8 @@ async def test_voice_tts_endpoint_auth_and_audio(
     async_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.services.voice.tts import TtsSynthesisResult, pcm_to_wav_bytes
+
     app.dependency_overrides[get_settings] = lambda: _settings()
     headers = {"Authorization": f"Bearer {_token()}"}
 
@@ -402,10 +404,18 @@ async def test_voice_tts_endpoint_auth_and_audio(
         await async_client.post("/api/v1/voice/tts", json={"text": "Hello", "language": "en"})
     ).status_code == 401
 
-    async def _fake_tts(text: str, language: str, explanation_style: str = "simple_kid"):
-        return b"ID3fake-mp3-bytes", "en-IN-NeerjaExpressiveNeural"
+    wav = pcm_to_wav_bytes(b"\x00\x00" * 240, sample_rate=24_000)
+    assert wav.startswith(b"RIFF") and b"WAVE" in wav[:16]
 
-    monkeypatch.setattr("app.api.voice.synthesize_sweet_tts_mp3", _fake_tts)
+    async def _fake_tts(text: str, language: str, explanation_style: str = "simple_kid", settings=None):
+        return TtsSynthesisResult(
+            audio_bytes=wav,
+            mime_type="audio/wav",
+            voice_label="gemini:Aoede",
+            provider="gemini",
+        )
+
+    monkeypatch.setattr("app.api.voice.synthesize_natural_tts", _fake_tts)
 
     resp = await async_client.post(
         "/api/v1/voice/tts",
@@ -413,9 +423,64 @@ async def test_voice_tts_endpoint_auth_and_audio(
         json={"text": "Hello friend, how can I help you today?", "language": "en"},
     )
     assert resp.status_code == 200
-    assert resp.headers["content-type"].startswith("audio/mpeg")
-    assert resp.headers["x-sarva-voice"] == "en-IN-NeerjaExpressiveNeural"
-    assert resp.content.startswith(b"ID3")
+    assert resp.headers["content-type"].startswith("audio/wav")
+    assert resp.headers["x-sarva-voice"] == "gemini:Aoede"
+    assert resp.headers["x-sarva-tts-provider"] == "gemini"
+    assert resp.content.startswith(b"RIFF")
+
+
+async def test_natural_tts_tier_fallback_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.voice.tts import TtsSynthesisResult, synthesize_natural_tts
+
+    cfg = _settings(gemini_api_key="synth-gemini", elevenlabs_api_key="synth-eleven")
+    calls: list[str] = []
+
+    async def _gemini_fail(*args, **kwargs):
+        calls.append("gemini")
+        return None
+
+    async def _eleven_ok(*args, **kwargs):
+        calls.append("elevenlabs")
+        return TtsSynthesisResult(b"ID3mp3", "audio/mpeg", "elevenlabs:rachel", "elevenlabs")
+
+    async def _edge_fail(*args, **kwargs):
+        calls.append("edge-tts")
+        return None
+
+    monkeypatch.setattr("app.services.voice.tts.synthesize_gemini_tts", _gemini_fail)
+    monkeypatch.setattr("app.services.voice.tts.synthesize_elevenlabs_tts", _eleven_ok)
+    monkeypatch.setattr("app.services.voice.tts.synthesize_edge_tts_fallback", _edge_fail)
+
+    res = await synthesize_natural_tts("Hello world", "en", "simple_kid", settings=cfg)
+    assert res is not None
+    assert res.provider == "elevenlabs"
+    assert res.voice_label == "elevenlabs:rachel"
+    assert calls == ["gemini", "elevenlabs"]
+
+    # If ElevenLabs also fails, falls back to edge-tts
+    calls.clear()
+
+    async def _eleven_fail(*args, **kwargs):
+        calls.append("elevenlabs")
+        return None
+
+    async def _edge_ok(*args, **kwargs):
+        calls.append("edge-tts")
+        return TtsSynthesisResult(
+            b"ID3edge",
+            "audio/mpeg",
+            "edge-tts:en-IN-NeerjaExpressiveNeural",
+            "edge-tts",
+        )
+
+    monkeypatch.setattr("app.services.voice.tts.synthesize_elevenlabs_tts", _eleven_fail)
+    monkeypatch.setattr("app.services.voice.tts.synthesize_edge_tts_fallback", _edge_ok)
+
+    res2 = await synthesize_natural_tts("Hello world", "en", "simple_kid", settings=cfg)
+    assert res2 is not None
+    assert res2.provider == "edge-tts"
+    assert res2.voice_label == "edge-tts:en-IN-NeerjaExpressiveNeural"
+    assert calls == ["gemini", "elevenlabs", "edge-tts"]
 
 
 async def test_study_explain_video_worked_example_and_source_text(
@@ -448,11 +513,11 @@ async def test_study_explain_video_worked_example_and_source_text(
     )
     app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(slides_json)
 
-    async def _no_tts(text: str, language: str, explanation_style: str = "simple_kid"):
+    async def _no_tts(text: str, language: str, explanation_style: str = "simple_kid", settings=None):
         return None
 
     monkeypatch.setattr(
-        "app.services.study.video_explainer.synthesize_edge_tts_mp3",
+        "app.services.study.video_explainer.synthesize_slide_audio",
         _no_tts,
     )
 

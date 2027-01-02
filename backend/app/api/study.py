@@ -341,6 +341,7 @@ async def study_explain_video(
     explanation_style: str = Form(default=DEFAULT_EXPLANATION_STYLE),
     video_length: str = Form(default=DEFAULT_VIDEO_LENGTH),
     _auth_user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
     provider: LLMProvider = Depends(get_study_llm_provider),
 ) -> StudyVideoExplainerResponse:
     """Convert an uploaded PDF or study text into 5-16 animated narrated explainer slides."""
@@ -407,6 +408,7 @@ async def study_explain_video(
             language=clean_lang,
             explanation_style=clean_style,
             video_length=clean_length,
+            settings=settings,
         )
     except ProviderNotConfiguredError as exc:
         raise HTTPException(

@@ -9,12 +9,14 @@ import base64
 from dataclasses import dataclass
 import logging
 
+from app.config import Settings
 from app.services.ai.language_service import _extract_json_object
 from app.services.ai.providers import LLMProvider
 from app.services.study.summarizer import MAX_PDF_EXTRACT_CHARS, split_into_chunks
 from app.services.voice.tts import (
+    TtsSynthesisResult,
     pick_primary_voice,
-    synthesize_sweet_tts_mp3,
+    synthesize_natural_tts,
 )
 
 logger = logging.getLogger(__name__)
@@ -133,14 +135,29 @@ def _language_instruction(language: str, explanation_style: str) -> str:
     )
 
 
+async def synthesize_slide_audio(
+    text: str,
+    language: str,
+    explanation_style: str = DEFAULT_EXPLANATION_STYLE,
+    settings: Settings | None = None,
+) -> TtsSynthesisResult | None:
+    """Synthesize slide narration using Gemini TTS -> ElevenLabs -> edge-tts."""
+    return await synthesize_natural_tts(
+        text,
+        language,
+        explanation_style,
+        settings=settings,
+    )
+
+
 async def synthesize_edge_tts_mp3(
     text: str,
     language: str,
     explanation_style: str = DEFAULT_EXPLANATION_STYLE,
 ) -> bytes | None:
-    """Synthesize speech via the shared warm/sweet edge-tts helper."""
-    audio, _voice = await synthesize_sweet_tts_mp3(text, language, explanation_style)
-    return audio
+    """Backwards-compatible audio bytes helper."""
+    res = await synthesize_slide_audio(text, language, explanation_style)
+    return res.audio_bytes if res else None
 
 
 async def build_video_explainer(
@@ -151,6 +168,7 @@ async def build_video_explainer(
     language: str,
     explanation_style: str = DEFAULT_EXPLANATION_STYLE,
     video_length: str = DEFAULT_VIDEO_LENGTH,
+    settings: Settings | None = None,
 ) -> VideoExplainerResult:
     """Turn a small or large PDF/topic into 5-16 animated narrated explainer slides."""
     clean_style = (explanation_style or DEFAULT_EXPLANATION_STYLE).strip().lower()
@@ -296,30 +314,40 @@ async def build_video_explainer(
             }
         ]
 
-    # Synthesize MP3 audio per slide with bounded concurrency (lightweight for 512MB RAM).
+    # Synthesize audio per slide with bounded concurrency (Gemini -> ElevenLabs -> edge-tts).
     sem = asyncio.Semaphore(_TTS_CONCURRENCY)
 
-    async def _synth_slide(item: dict) -> ExplainerSlide:
+    async def _synth_slide(item: dict) -> tuple[ExplainerSlide, str | None]:
         async with sem:
-            audio = await synthesize_edge_tts_mp3(
+            tts_res = await synthesize_slide_audio(
                 item["narration_script"],
                 language,
                 clean_style,
+                settings=settings,
             )
-        return ExplainerSlide(
-            slide_number=item["slide_number"],
-            title=item["title"],
-            bullet_points=item["bullet_points"],
-            analogy=item["analogy"],
-            example_problem=item["example_problem"],
-            example_steps=item["example_steps"],
-            example_answer=item["example_answer"],
-            narration_script=item["narration_script"],
-            audio_base64=base64.b64encode(audio).decode("ascii") if audio else None,
-            audio_mime_type="audio/mpeg" if audio else None,
+        return (
+            ExplainerSlide(
+                slide_number=item["slide_number"],
+                title=item["title"],
+                bullet_points=item["bullet_points"],
+                analogy=item["analogy"],
+                example_problem=item["example_problem"],
+                example_steps=item["example_steps"],
+                example_answer=item["example_answer"],
+                narration_script=item["narration_script"],
+                audio_base64=(
+                    base64.b64encode(tts_res.audio_bytes).decode("ascii")
+                    if tts_res and tts_res.audio_bytes
+                    else None
+                ),
+                audio_mime_type=tts_res.mime_type if tts_res else None,
+            ),
+            tts_res.voice_label if tts_res else None,
         )
 
-    slides = list(await asyncio.gather(*(_synth_slide(item) for item in normalized_raw)))
+    pairs = list(await asyncio.gather(*(_synth_slide(item) for item in normalized_raw)))
+    slides = [p[0] for p in pairs]
+    actual_voice = next((p[1] for p in pairs if p[1]), voice_used)
     any_audio = any(s.audio_base64 is not None for s in slides)
     tts_note = (
         None
@@ -333,7 +361,7 @@ async def build_video_explainer(
         language=language,
         explanation_style=clean_style,
         video_length=clean_length,
-        voice_used=voice_used,
+        voice_used=actual_voice,
         slides=slides,
         tts_available=any_audio,
         tts_note=tts_note,

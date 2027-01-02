@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings, get_settings
 from app.schemas.voice import VoiceProcessResponse, VoiceSections, VoiceStatusResponse
-from app.services.voice.tts import synthesize_sweet_tts_mp3
+from app.services.voice.tts import synthesize_natural_tts
 from app.security.rate_limit import (
     rate_limit_dependency,
     user_rate_limit_dependency,
@@ -176,8 +176,9 @@ class VoiceTtsRequest(BaseModel):
 async def voice_tts(
     payload: VoiceTtsRequest,
     _auth_user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> StreamingResponse:
-    """Synthesize warm natural speech MP3 via edge-tts for Live Voice Mode."""
+    """Synthesize warm natural female speech (Gemini TTS -> ElevenLabs -> edge-tts)."""
     clean_lang = (payload.language or "en").strip().lower()
     if clean_lang not in ALLOWED_VOICE_LANGUAGES:
         raise HTTPException(
@@ -185,20 +186,24 @@ async def voice_tts(
             detail="Unsupported language. Allowed values: both, en, te.",
         )
 
-    audio_bytes, voice_used = await synthesize_sweet_tts_mp3(
+    res = await synthesize_natural_tts(
         payload.text,
         clean_lang,
         (payload.explanation_style or "simple_kid").strip().lower(),
+        settings=settings,
     )
-    if not audio_bytes:
+    if res is None or not res.audio_bytes:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Neural TTS voiceover is currently unavailable.",
         )
 
-    headers = {"X-Sarva-Voice": voice_used or "default"}
+    headers = {
+        "X-Sarva-Voice": res.voice_label,
+        "X-Sarva-TTS-Provider": res.provider,
+    }
     return StreamingResponse(
-        BytesIO(audio_bytes),
-        media_type="audio/mpeg",
+        BytesIO(res.audio_bytes),
+        media_type=res.mime_type,
         headers=headers,
     )

@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     anthropic_api_key: SecretStr = SecretStr("")
 
+    # Natural Text-to-Speech (Primary: Gemini TTS, Optional Secondary: ElevenLabs, Fallback: edge-tts)
+    gemini_tts_model: str = "gemini-2.5-flash-preview-tts"
+    gemini_tts_voice: str = ""
+    elevenlabs_api_key: SecretStr = SecretStr("")
+    elevenlabs_voice_id: str = ""
+
     # External Providers
     weather_provider: str = "open-meteo"
     weather_api_key: SecretStr = SecretStr("")
