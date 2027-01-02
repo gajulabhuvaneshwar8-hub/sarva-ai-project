@@ -4,8 +4,11 @@ import {
   ArrowRightLeft,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Copy,
+  ListChecks,
   Loader2,
   MessageSquare,
   Play,
@@ -19,12 +22,14 @@ import { usePreferences } from "../contexts/PreferencesContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
   convertCodeApi,
+  dryRunCodeApi,
   executeCodeApi,
   fetchCodeStatus,
   validateCodeApi,
 } from "../services/api";
 import type {
   CodeConvertResponse,
+  CodeDryRunResponse,
   CodeExecuteResponse,
   CodeStatusResponse,
   CodeValidateResponse,
@@ -64,6 +69,9 @@ export default function Coding() {
   const [validation, setValidation] = useState<CodeValidateResponse | null>(null);
   const [execution, setExecution] = useState<CodeExecuteResponse | null>(null);
   const [conversion, setConversion] = useState<CodeConvertResponse | null>(null);
+  const [dryRun, setDryRun] = useState<CodeDryRunResponse | null>(null);
+  const [dryRunIdx, setDryRunIdx] = useState(0);
+  const [dryRunning, setDryRunning] = useState(false);
   const [validating, setValidating] = useState(false);
   const [running, setRunning] = useState(false);
   const [converting, setConverting] = useState(false);
@@ -125,6 +133,26 @@ export default function Coding() {
 
   const handleStop = () => {
     abortRef.current?.abort();
+  };
+
+  const handleDryRun = async () => {
+    if (!accessToken || !code.trim()) return;
+    setDryRunning(true);
+    setError(null);
+    setDryRun(null);
+    try {
+      const res = await dryRunCodeApi(accessToken, {
+        language: selectedLang,
+        code,
+        language_preference: noteLang,
+      });
+      setDryRun(res);
+      setDryRunIdx(0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Dry-run tracing failed.");
+    } finally {
+      setDryRunning(false);
+    }
   };
 
   const handleExplainInChat = () => {
@@ -276,6 +304,20 @@ export default function Coding() {
           >
             {validating && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
             Check Syntax
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleDryRun()}
+            disabled={dryRunning || !isExecutable || !code.trim()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+          >
+            {dryRunning ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+            ) : (
+              <ListChecks className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+            )}
+            {dryRunning ? "Tracing…" : "Dry Run Step-by-Step"}
           </button>
 
           <button
@@ -531,6 +573,91 @@ export default function Coding() {
                   <li key={idx}>{n}</li>
                 ))}
               </ul>
+            </div>
+          )}
+        </section>
+      )}
+
+      {dryRun && dryRun.steps.length > 0 && (
+        <section className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border pb-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+                <ListChecks className="h-4 w-4" aria-hidden="true" />
+                Dry-Run Visualizer ({dryRun.language.toUpperCase()})
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-secondary">{dryRun.summary}</p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={dryRunIdx === 0}
+                onClick={() => setDryRunIdx((i) => Math.max(0, i - 1))}
+                aria-label="Previous trace step"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-surface-border bg-surface-bg text-ink-primary hover:bg-surface-subtle disabled:opacity-40"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <span className="px-2 font-mono text-xs font-semibold text-ink-primary">
+                {dryRunIdx + 1} / {dryRun.steps.length}
+              </span>
+              <button
+                type="button"
+                disabled={dryRunIdx === dryRun.steps.length - 1}
+                onClick={() => setDryRunIdx((i) => Math.min(dryRun.steps.length - 1, i + 1))}
+                aria-label="Next trace step"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-surface-border bg-surface-bg text-ink-primary hover:bg-surface-subtle disabled:opacity-40"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-surface-border text-[11px] uppercase tracking-wider text-ink-secondary">
+                  <th className="px-3 py-2">Step</th>
+                  <th className="px-3 py-2">Line</th>
+                  <th className="px-3 py-2">Variables</th>
+                  <th className="px-3 py-2">Output</th>
+                  <th className="px-3 py-2">Explanation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dryRun.steps.map((st, idx) => {
+                  const active = idx === dryRunIdx;
+                  const varPairs = Object.entries(st.variables);
+                  return (
+                    <tr
+                      key={st.step}
+                      onClick={() => setDryRunIdx(idx)}
+                      className={`cursor-pointer border-b border-surface-border/60 transition-colors ${
+                        active
+                          ? "bg-neutral-900 text-white dark:bg-white dark:text-black"
+                          : "hover:bg-surface-subtle text-ink-primary"
+                      }`}
+                    >
+                      <td className="px-3 py-2.5 font-mono font-semibold">{st.step}</td>
+                      <td className="px-3 py-2.5 font-mono">{st.line ?? "—"}</td>
+                      <td className="px-3 py-2.5 font-mono">
+                        {varPairs.length === 0
+                          ? "—"
+                          : varPairs.map(([k, v]) => `${k}=${v}`).join(", ")}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono">{st.output_so_far || "—"}</td>
+                      <td className="px-3 py-2.5">{st.explanation}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {dryRun.final_output && (
+            <div className="rounded-xl bg-neutral-900 px-4 py-2.5 font-mono text-xs text-white dark:bg-white dark:text-black">
+              Final Output: {dryRun.final_output}
             </div>
           )}
         </section>

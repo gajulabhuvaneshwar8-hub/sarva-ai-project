@@ -14,6 +14,7 @@ import type {
   ChatStatusResponse,
   CodeConvertRequest,
   CodeConvertResponse,
+  CodeDryRunResponse,
   CodeExecuteResponse,
   CodeStatusResponse,
   CodeValidateResponse,
@@ -34,13 +35,17 @@ import type {
   ResearchSearchRequest,
   ResearchSearchResponse,
   ResearchStatusResponse,
+  StudyFlashcardsResponse,
   StudyGenerateRequest,
   StudyGenerateResponse,
   StudyMathSolveResponse,
   StudyPdfExportRequest,
+  StudyPredictQuestionsResponse,
+  StudyQuickQuizResponse,
   StudyStatusResponse,
   StudySummarizeResponse,
   StudyVideoExplainerResponse,
+  SimilarProblemResponse,
   UserProfileResponse,
   UserProfileUpdate,
   VisionAnalyzeResponse,
@@ -680,6 +685,87 @@ export async function solveMathProblemApi(
     throw new ApiError(message, response.status, "math_solver_error");
   }
   return (await response.json()) as StudyMathSolveResponse;
+}
+
+export function generateStudyFlashcardsApi(
+  authToken: string,
+  payload: { text: string; language: "en" | "te" | "both"; count?: number }
+): Promise<StudyFlashcardsResponse> {
+  return apiFetch<StudyFlashcardsResponse>("/api/v1/study/flashcards", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    authToken,
+  });
+}
+
+export function generateQuickQuizApi(
+  authToken: string,
+  payload: { text: string; language: "en" | "te" | "both" }
+): Promise<StudyQuickQuizResponse> {
+  return apiFetch<StudyQuickQuizResponse>("/api/v1/study/quick-quiz", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    authToken,
+  });
+}
+
+export function generateSimilarProblemApi(
+  authToken: string,
+  payload: { problem_summary: string; concept: string; language: "en" | "te" | "both" }
+): Promise<SimilarProblemResponse> {
+  return apiFetch<SimilarProblemResponse>("/api/v1/study/similar-problem", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    authToken,
+  });
+}
+
+export async function predictExamQuestionsApi(
+  authToken: string,
+  payload: { topic?: string; file?: File | null; language: "en" | "te" | "both" }
+): Promise<StudyPredictQuestionsResponse> {
+  if (isBrowserOffline()) {
+    throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+  }
+  const formData = new FormData();
+  if (payload.file) formData.append("file", payload.file);
+  if (payload.topic && payload.topic.trim()) formData.append("topic", payload.topic.trim());
+  formData.append("language", payload.language);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/study/predict-questions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof TypeError || isBrowserOffline()) {
+      throw new ApiError(OFFLINE_CLOUD_MESSAGE, 0, "offline");
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    let message = `Question prediction failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      if (data?.error?.message) message = data.error.message;
+    } catch {
+      // keep default
+    }
+    throw new ApiError(message, response.status, "predict_questions_error");
+  }
+  return (await response.json()) as StudyPredictQuestionsResponse;
+}
+
+export function dryRunCodeApi(
+  authToken: string,
+  payload: { language: string; code: string; language_preference: "en" | "te" | "both" }
+): Promise<CodeDryRunResponse> {
+  return apiFetch<CodeDryRunResponse>("/api/v1/code/dry-run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    authToken,
+  });
 }
 
 export function fetchDocumentsStatus(): Promise<DocumentStatusConfigResponse> {

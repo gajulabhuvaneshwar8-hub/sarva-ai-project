@@ -1,4 +1,6 @@
 import type {
+  FlashcardItem,
+  QuickQuizQuestion,
   StudyGenerateResponse,
   StudySummarizeResponse,
 } from "../types/api";
@@ -20,6 +22,9 @@ const KEYS = {
   summaries: "sarvaai-offline-summaries-v1",
   savedAnswers: "sarvaai-offline-saved-answers-v1",
   examPrep: "sarvaai-offline-exam-prep-v1",
+  flashcards: "sarvaai-offline-flashcards-v1",
+  quickQuizzes: "sarvaai-offline-quick-quizzes-v1",
+  formulaSheet: "sarvaai-offline-formula-sheet-v1",
 } as const;
 
 const MAX_CONVERSATIONS = 25;
@@ -235,6 +240,107 @@ export function cacheExamPrepSnapshot(
 
 export function readCachedExamPrepSnapshot(): CachedExamPrepSnapshot | null {
   return safeRead<CachedExamPrepSnapshot | null>(KEYS.examPrep, null);
+}
+
+/* ---------- Flashcards & Quick Quizzes (Offline Revision) ---------- */
+
+export interface CachedFlashcardDeck {
+  id: string;
+  savedAt: string;
+  title: string;
+  language: "en" | "te" | "both";
+  cards: FlashcardItem[];
+}
+
+export function cacheFlashcardDeck(
+  title: string,
+  language: "en" | "te" | "both",
+  cards: FlashcardItem[]
+): CachedFlashcardDeck {
+  const entry: CachedFlashcardDeck = {
+    id: makeId("fc"),
+    savedAt: new Date().toISOString(),
+    title: title.slice(0, 120) || "Flashcards",
+    language,
+    cards,
+  };
+  const prev = safeRead<CachedFlashcardDeck[]>(KEYS.flashcards, []);
+  safeWrite(KEYS.flashcards, [entry, ...(Array.isArray(prev) ? prev : [])].slice(0, 20));
+  return entry;
+}
+
+export function readCachedFlashcardDecks(): CachedFlashcardDeck[] {
+  const data = safeRead<unknown>(KEYS.flashcards, []);
+  return Array.isArray(data) ? (data as CachedFlashcardDeck[]) : [];
+}
+
+export interface CachedQuickQuiz {
+  id: string;
+  savedAt: string;
+  title: string;
+  language: "en" | "te" | "both";
+  questions: QuickQuizQuestion[];
+}
+
+export function cacheQuickQuiz(
+  title: string,
+  language: "en" | "te" | "both",
+  questions: QuickQuizQuestion[]
+): CachedQuickQuiz {
+  const entry: CachedQuickQuiz = {
+    id: makeId("quiz"),
+    savedAt: new Date().toISOString(),
+    title: title.slice(0, 120) || "Quick Quiz",
+    language,
+    questions,
+  };
+  const prev = safeRead<CachedQuickQuiz[]>(KEYS.quickQuizzes, []);
+  safeWrite(KEYS.quickQuizzes, [entry, ...(Array.isArray(prev) ? prev : [])].slice(0, 20));
+  return entry;
+}
+
+export function readCachedQuickQuizzes(): CachedQuickQuiz[] {
+  const data = safeRead<unknown>(KEYS.quickQuizzes, []);
+  return Array.isArray(data) ? (data as CachedQuickQuiz[]) : [];
+}
+
+/* ---------- Offline Formula Sheet ---------- */
+
+export interface FormulaSheetEntry {
+  id: string;
+  savedAt: string;
+  title: string;
+  formula: string;
+  example: string;
+  language: "en" | "te" | "both";
+}
+
+export function readFormulaSheet(): FormulaSheetEntry[] {
+  const data = safeRead<unknown>(KEYS.formulaSheet, []);
+  return Array.isArray(data) ? (data as FormulaSheetEntry[]) : [];
+}
+
+export function addFormulaSheetEntry(
+  entry: Omit<FormulaSheetEntry, "id" | "savedAt">
+): FormulaSheetEntry {
+  const saved: FormulaSheetEntry = {
+    ...entry,
+    id: makeId("fm"),
+    savedAt: new Date().toISOString(),
+  };
+  const prev = readFormulaSheet();
+  const deduped = prev.filter(
+    (item) => item.formula.toLowerCase() !== saved.formula.toLowerCase()
+  );
+  safeWrite(KEYS.formulaSheet, [saved, ...deduped].slice(0, 100));
+  return saved;
+}
+
+export function removeFormulaSheetEntry(id: string): void {
+  safeWrite(
+    KEYS.formulaSheet,
+    readFormulaSheet().filter((item) => item.id !== id)
+  );
 }
 
 /* ---------- Offline On-Device Summarizer & Keyword Extractor ---------- */

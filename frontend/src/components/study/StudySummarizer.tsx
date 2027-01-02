@@ -1,10 +1,16 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   BookOpen,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileText,
+  HelpCircle,
+  Layers,
   Lightbulb,
   Loader2,
+  RotateCw,
   Sigma,
   Sparkles,
   Trash2,
@@ -12,14 +18,26 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { usePreferences } from "../../contexts/PreferencesContext";
-import { exportStudyPdfApi, summarizeStudyApi } from "../../services/api";
 import {
+  exportStudyPdfApi,
+  generateQuickQuizApi,
+  generateStudyFlashcardsApi,
+  summarizeStudyApi,
+} from "../../services/api";
+import {
+  cacheFlashcardDeck,
+  cacheQuickQuiz,
   cacheSummary,
   extractLocalSummaryAndKeywords,
   isBrowserOffline,
   OFFLINE_CLOUD_MESSAGE,
 } from "../../utils/offlineStorage";
-import type { StudySummarizeResponse, SummaryDepth } from "../../types/api";
+import type {
+  FlashcardItem,
+  QuickQuizQuestion,
+  StudySummarizeResponse,
+  SummaryDepth,
+} from "../../types/api";
 import { LanguageSelector } from "../common/LanguageSelector";
 import { ErrorState, LoadingSkeleton, StatusBanner } from "../common/StateViews";
 
@@ -46,6 +64,16 @@ export function StudySummarizer() {
   const [loading, setLoading] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Flashcards & Instant MCQ Quiz state
+  const [flashcards, setFlashcards] = useState<FlashcardItem[]>([]);
+  const [cardIdx, setCardIdx] = useState(0);
+  const [cardFlipped, setCardFlipped] = useState(false);
+  const [loadingCards, setLoadingCards] = useState(false);
+
+  const [quiz, setQuiz] = useState<QuickQuizQuestion[]>([]);
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const [loadingQuiz, setLoadingQuiz] = useState(false);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
@@ -181,6 +209,86 @@ export function StudySummarizer() {
       setDownloadingPdf(false);
     }
   };
+
+  const buildStudyTextFromResult = (): string => {
+    if (!result) return "";
+    const parts: string[] = [result.tldr];
+    for (const t of result.topic_breakdown ?? []) parts.push(`${t.topic}: ${t.details}`);
+    if (result.key_formulas?.length) parts.push(`Formulas: ${result.key_formulas.join("; ")}`);
+    if (result.key_points.length) parts.push(`Key points: ${result.key_points.join("; ")}`);
+    if (result.exam_tips.length) parts.push(`Exam tips: ${result.exam_tips.join("; ")}`);
+    return parts.join("\n").trim();
+  };
+
+  const handleGenerateFlashcards = async () => {
+    if (!result) return;
+    if (isBrowserOffline()) {
+      setError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
+    if (!accessToken) {
+      setError("Please sign in to generate flashcards.");
+      return;
+    }
+    setLoadingCards(true);
+    setError(null);
+    try {
+      const data = await generateStudyFlashcardsApi(accessToken, {
+        text: buildStudyTextFromResult(),
+        language: result.language,
+        count: 8,
+      });
+      setFlashcards(data.cards);
+      setCardIdx(0);
+      setCardFlipped(false);
+      cacheFlashcardDeck(
+        result.filename || result.tldr.slice(0, 60) || "Summary Flashcards",
+        result.language,
+        data.cards
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate flashcards.");
+    } finally {
+      setLoadingCards(false);
+    }
+  };
+
+  const handleGenerateQuiz = async () => {
+    if (!result) return;
+    if (isBrowserOffline()) {
+      setError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
+    if (!accessToken) {
+      setError("Please sign in to generate a quiz.");
+      return;
+    }
+    setLoadingQuiz(true);
+    setError(null);
+    try {
+      const data = await generateQuickQuizApi(accessToken, {
+        text: buildStudyTextFromResult(),
+        language: result.language,
+      });
+      setQuiz(data.questions);
+      setQuizAnswers({});
+      cacheQuickQuiz(
+        result.filename || result.tldr.slice(0, 60) || "Quick Quiz",
+        result.language,
+        data.questions
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate quiz.");
+    } finally {
+      setLoadingQuiz(false);
+    }
+  };
+
+  const quizAnsweredCount = Object.keys(quizAnswers).length;
+  const quizScore = quiz.reduce(
+    (sum, q, idx) => sum + (quizAnswers[idx] === q.correct_index ? 1 : 0),
+    0
+  );
 
   const topicBreakdown = result?.topic_breakdown ?? [];
   const keyFormulas = result?.key_formulas ?? [];
@@ -466,6 +574,161 @@ export function StudySummarizer() {
                   <li key={i}>{tip}</li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {/* Action Buttons: Flashcards & Quick Quiz */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-surface-border pt-4">
+            <button
+              type="button"
+              onClick={() => void handleGenerateFlashcards()}
+              disabled={loadingCards}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-neutral-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+            >
+              {loadingCards ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+              ) : (
+                <Layers className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+              )}
+              {loadingCards ? "Generating Flashcards…" : "Generate Flashcards"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleGenerateQuiz()}
+              disabled={loadingQuiz}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-surface-border bg-surface-bg px-4 text-xs font-semibold text-ink-primary transition-colors hover:bg-surface-subtle disabled:opacity-50"
+            >
+              {loadingQuiz ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {loadingQuiz ? "Building Quiz…" : "Quick Quiz (5 MCQs)"}
+            </button>
+          </div>
+
+          {/* Interactive Flip Flashcards */}
+          {flashcards.length > 0 && flashcards[cardIdx] && (
+            <div className="space-y-3 rounded-xl border border-surface-border bg-surface-bg p-4">
+              <div className="flex items-center justify-between text-xs text-ink-secondary">
+                <span className="font-semibold uppercase tracking-wider text-ink-primary">
+                  Flashcards · {flashcards[cardIdx].topic}
+                </span>
+                <span className="font-mono">
+                  {cardIdx + 1} / {flashcards.length}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCardFlipped((f) => !f)}
+                className="flex min-h-[140px] w-full flex-col items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-neutral-900 p-6 text-center text-white transition-colors hover:bg-neutral-800 dark:border-zinc-200 dark:bg-white dark:text-black dark:hover:bg-neutral-100"
+              >
+                <span className="text-[10px] font-semibold uppercase tracking-widest opacity-60">
+                  {cardFlipped ? "Answer (tap to flip)" : "Question (tap to flip)"}
+                </span>
+                <span className="text-sm font-semibold leading-relaxed sm:text-base">
+                  {cardFlipped ? flashcards[cardIdx].back : flashcards[cardIdx].front}
+                </span>
+                <RotateCw className="mt-1 h-3.5 w-3.5 opacity-60" aria-hidden="true" />
+              </button>
+
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  disabled={cardIdx === 0}
+                  onClick={() => {
+                    setCardIdx((i) => Math.max(0, i - 1));
+                    setCardFlipped(false);
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-surface-border bg-surface-card px-3 text-xs font-medium text-ink-primary hover:bg-surface-subtle disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Prev
+                </button>
+                <span className="text-[11px] text-ink-secondary">Saved offline automatically</span>
+                <button
+                  type="button"
+                  disabled={cardIdx === flashcards.length - 1}
+                  onClick={() => {
+                    setCardIdx((i) => Math.min(flashcards.length - 1, i + 1));
+                    setCardFlipped(false);
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-surface-border bg-surface-card px-3 text-xs font-medium text-ink-primary hover:bg-surface-subtle disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Interactive 5-MCQ Quiz */}
+          {quiz.length > 0 && (
+            <div className="space-y-4 rounded-xl border border-surface-border bg-surface-bg p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-primary">
+                  Instant MCQ Quiz
+                </h4>
+                <span className="rounded-full bg-neutral-900 px-3 py-0.5 font-mono text-xs font-semibold text-white dark:bg-white dark:text-black">
+                  Score: {quizScore} / {quiz.length}
+                  {quizAnsweredCount < quiz.length ? ` (${quizAnsweredCount} answered)` : ""}
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                {quiz.map((q, qIdx) => {
+                  const selected = quizAnswers[qIdx];
+                  const answered = selected !== undefined;
+                  return (
+                    <div
+                      key={qIdx}
+                      className="space-y-2 rounded-lg border border-surface-border bg-surface-card p-3.5"
+                    >
+                      <p className="text-sm font-semibold text-ink-primary">
+                        {qIdx + 1}. {q.question}
+                      </p>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {q.options.map((opt, optIdx) => {
+                          const isChosen = selected === optIdx;
+                          const isCorrect = optIdx === q.correct_index;
+                          let cls =
+                            "border-surface-border bg-surface-bg text-ink-primary hover:bg-surface-subtle";
+                          if (answered && isCorrect) {
+                            cls =
+                              "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-black";
+                          } else if (answered && isChosen && !isCorrect) {
+                            cls = "border-zinc-400 bg-zinc-200 text-zinc-700 line-through dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300";
+                          }
+                          return (
+                            <button
+                              key={optIdx}
+                              type="button"
+                              disabled={answered}
+                              onClick={() =>
+                                setQuizAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))
+                              }
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${cls}`}
+                            >
+                              <span>{opt}</span>
+                              {answered && isCorrect && (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-current" aria-hidden="true" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {answered && q.explanation && (
+                        <p className="border-t border-surface-border pt-2 text-xs text-ink-secondary">
+                          <span className="font-semibold text-ink-primary">Why: </span>
+                          {q.explanation}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </section>

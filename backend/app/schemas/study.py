@@ -131,3 +131,86 @@ class StudyMathSolveResponse(BaseModel):
     model: str
     tokens_used: int | None = None
     latency_ms: int
+
+
+class StudyFlashcardsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=20, max_length=60000)
+    language: Literal["en", "te", "both"] = "both"
+    count: int = Field(default=8, ge=6, le=10)
+
+
+class FlashcardItemResponse(BaseModel):
+    front: str
+    back: str
+    topic: str
+
+
+class StudyFlashcardsResponse(BaseModel):
+    cards: list[FlashcardItemResponse]
+    language: Literal["en", "te", "both"]
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int
+
+
+class StudyQuickQuizRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=20, max_length=60000)
+    language: Literal["en", "te", "both"] = "both"
+
+
+class QuickQuizQuestionResponse(BaseModel):
+    question: str
+    options: list[str]
+    correct_index: int
+    explanation: str
+
+
+class StudyQuickQuizResponse(BaseModel):
+    questions: list[QuickQuizQuestionResponse]
+    language: Literal["en", "te", "both"]
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int
+
+
+class SimilarProblemRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    problem_summary: str = Field(..., min_length=3, max_length=2000)
+    concept: str = Field(..., min_length=2, max_length=1000)
+    language: Literal["en", "te", "both"] = "both"
+
+
+class SimilarProblemResponse(BaseModel):
+    problem: str
+    hint: str
+    steps: list[str]
+    final_answer: str
+    language: Literal["en", "te", "both"]
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int
+
+
+class PredictedExamQuestionResponse(BaseModel):
+    question: str
+    answer_key: str
+
+
+class StudyPredictQuestionsResponse(BaseModel):
+    title: str
+    short_2_marks: list[PredictedExamQuestionResponse]
+    medium_5_marks: list[PredictedExamQuestionResponse]
+    essay_10_marks: list[PredictedExamQuestionResponse]
+    language: Literal["en", "te", "both"]
+    provider: str
+    model: str
+    tokens_used: int | None = None
+    latency_ms: int

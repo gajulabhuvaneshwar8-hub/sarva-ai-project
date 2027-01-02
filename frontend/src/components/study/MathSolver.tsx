@@ -1,20 +1,40 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
+  BookmarkPlus,
+  BookMarked,
   Calculator,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Film,
   ImagePlus,
   Loader2,
+  RefreshCw,
+  Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { usePreferences } from "../../contexts/PreferencesContext";
-import { exportStudyPdfApi, solveMathProblemApi } from "../../services/api";
-import type { StudyMathSolveResponse } from "../../types/api";
-import { isBrowserOffline, OFFLINE_CLOUD_MESSAGE } from "../../utils/offlineStorage";
+import {
+  exportStudyPdfApi,
+  generateSimilarProblemApi,
+  solveMathProblemApi,
+} from "../../services/api";
+import type {
+  SimilarProblemResponse,
+  StudyMathSolveResponse,
+} from "../../types/api";
+import {
+  addFormulaSheetEntry,
+  isBrowserOffline,
+  OFFLINE_CLOUD_MESSAGE,
+  readFormulaSheet,
+  removeFormulaSheetEntry,
+  type FormulaSheetEntry,
+} from "../../utils/offlineStorage";
 import { LanguageSelector } from "../common/LanguageSelector";
 import { ErrorState, LoadingSkeleton } from "../common/StateViews";
 import { CameraCapture } from "../vision/CameraCapture";
@@ -39,6 +59,18 @@ export function MathSolver({ onSendToVideo }: MathSolverProps) {
   const [loading, setLoading] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Try Similar Problem state
+  const [similar, setSimilar] = useState<SimilarProblemResponse | null>(null);
+  const [loadingSimilar, setLoadingSimilar] = useState(false);
+  const [userAttempt, setUserAttempt] = useState("");
+  const [showSimilarAnswer, setShowSimilarAnswer] = useState(false);
+
+  // Offline Formula Sheet state
+  const [formulas, setFormulas] = useState<FormulaSheetEntry[]>(() => readFormulaSheet());
+  const [showFormulaSheet, setShowFormulaSheet] = useState(false);
+  const [formulaQuery, setFormulaQuery] = useState("");
+  const [formulaSavedMsg, setFormulaSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -89,6 +121,10 @@ export function MathSolver({ onSendToVideo }: MathSolverProps) {
     setLoading(true);
     setError(null);
     setResult(null);
+    setSimilar(null);
+    setUserAttempt("");
+    setShowSimilarAnswer(false);
+    setFormulaSavedMsg(null);
     try {
       const data = await solveMathProblemApi(accessToken, {
         problem: problem.trim(),
@@ -134,6 +170,55 @@ export function MathSolver({ onSendToVideo }: MathSolverProps) {
       setExportingPdf(false);
     }
   };
+
+  const handleTrySimilar = async () => {
+    if (!result) return;
+    if (isBrowserOffline()) {
+      setError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
+    if (!accessToken) {
+      setError("Please sign in to generate a practice problem.");
+      return;
+    }
+    setLoadingSimilar(true);
+    setError(null);
+    setUserAttempt("");
+    setShowSimilarAnswer(false);
+    try {
+      const data = await generateSimilarProblemApi(accessToken, {
+        problem_summary: result.problem_summary,
+        concept: result.concept,
+        language: result.language,
+      });
+      setSimilar(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate similar problem.");
+    } finally {
+      setLoadingSimilar(false);
+    }
+  };
+
+  const handleSaveFormula = () => {
+    if (!result) return;
+    addFormulaSheetEntry({
+      title: result.problem_summary.slice(0, 100),
+      formula: result.concept,
+      example: `${result.problem_summary} → ${result.final_answer}`,
+      language: result.language,
+    });
+    setFormulas(readFormulaSheet());
+    setFormulaSavedMsg("Saved to My Formula Sheet (available offline).");
+    window.setTimeout(() => setFormulaSavedMsg(null), 2600);
+  };
+
+  const filteredFormulas = formulaQuery.trim()
+    ? formulas.filter((f) =>
+        `${f.title} ${f.formula} ${f.example}`
+          .toLowerCase()
+          .includes(formulaQuery.trim().toLowerCase())
+      )
+    : formulas;
 
   const handleSendToVideo = () => {
     if (!result || !onSendToVideo) return;
@@ -360,8 +445,151 @@ export function MathSolver({ onSendToVideo }: MathSolverProps) {
               {result.example_check}
             </div>
           )}
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-surface-border pt-4">
+            <button
+              type="button"
+              onClick={() => void handleTrySimilar()}
+              disabled={loadingSimilar}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-neutral-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+            >
+              {loadingSimilar ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+              )}
+              {loadingSimilar ? "Creating problem…" : "Try Similar Problem"}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveFormula}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-surface-border bg-surface-bg px-4 text-xs font-semibold text-ink-primary transition-colors hover:bg-surface-subtle"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              Save to Formula Sheet
+            </button>
+
+            {formulaSavedMsg && (
+              <span className="text-xs font-medium text-ink-primary">{formulaSavedMsg}</span>
+            )}
+          </div>
+
+          {similar && (
+            <div className="space-y-3 rounded-xl border border-surface-border bg-surface-bg p-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-primary">
+                Practice Problem
+              </h4>
+              <p className="text-sm font-medium text-ink-primary">{similar.problem}</p>
+              <p className="text-xs text-ink-secondary">
+                <span className="font-semibold text-ink-primary">Hint: </span>
+                {similar.hint}
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={userAttempt}
+                  onChange={(e) => setUserAttempt(e.target.value)}
+                  placeholder="Type your answer to compare…"
+                  className="h-9 flex-1 rounded-lg border border-surface-border bg-surface-card px-3 text-xs text-ink-primary placeholder:text-ink-secondary"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSimilarAnswer(true)}
+                  className="inline-flex h-9 items-center justify-center rounded-lg bg-neutral-900 px-4 text-xs font-semibold text-white hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+                >
+                  Check Answer
+                </button>
+              </div>
+              {showSimilarAnswer && (
+                <div className="space-y-2 border-t border-surface-border pt-3">
+                  <ol className="list-decimal space-y-1 pl-5 text-xs text-ink-primary sm:text-sm">
+                    {similar.steps.map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
+                  </ol>
+                  <p className="rounded-lg bg-neutral-900 px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-black sm:text-sm">
+                    Answer: {similar.final_answer}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
+
+      {/* Offline Collapsible Formula Sheet */}
+      <section className="rounded-2xl border border-surface-border bg-surface-card p-4 shadow-sm sm:p-5">
+        <button
+          type="button"
+          onClick={() => setShowFormulaSheet((s) => !s)}
+          aria-expanded={showFormulaSheet}
+          className="flex w-full items-center justify-between gap-2 text-left"
+        >
+          <span className="inline-flex items-center gap-2 text-sm font-semibold text-ink-primary">
+            <BookMarked className="h-4 w-4" aria-hidden="true" />
+            My Formula Sheet ({formulas.length})
+            <span className="rounded-full border border-surface-border bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
+              Offline
+            </span>
+          </span>
+          {showFormulaSheet ? (
+            <ChevronUp className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+          )}
+        </button>
+
+        {showFormulaSheet && (
+          <div className="mt-4 space-y-3 border-t border-surface-border pt-4">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-secondary"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={formulaQuery}
+                onChange={(e) => setFormulaQuery(e.target.value)}
+                placeholder="Search saved formulas…"
+                className="h-9 w-full rounded-lg border border-surface-border bg-surface-bg pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-secondary"
+              />
+            </div>
+
+            {filteredFormulas.length === 0 ? (
+              <p className="text-xs text-ink-secondary">
+                No formulas saved yet. Solve a problem above and click &ldquo;Save to Formula Sheet&rdquo;.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {filteredFormulas.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-surface-border bg-surface-bg p-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-xs font-semibold text-ink-primary">{item.title}</p>
+                      <p className="text-xs text-ink-primary">{item.formula}</p>
+                      <p className="text-[11px] text-ink-secondary">{item.example}</p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Delete formula ${item.title}`}
+                      onClick={() => {
+                        removeFormulaSheetEntry(item.id);
+                        setFormulas(readFormulaSheet());
+                      }}
+                      className="rounded-lg p-1.5 text-ink-secondary hover:bg-surface-subtle hover:text-ink-primary"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

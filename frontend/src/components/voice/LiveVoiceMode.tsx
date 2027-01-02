@@ -18,6 +18,7 @@ import { isBrowserOffline, OFFLINE_CLOUD_MESSAGE } from "../../utils/offlineStor
 import { createSweetUtterance } from "../../utils/sweetVoice";
 
 type VoicePhase = "idle" | "listening" | "thinking" | "speaking" | "paused" | "error";
+type VoiceModeType = "normal" | "viva" | "interview";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -74,6 +75,8 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
   const { activeConversationId, refreshConversations } = useWorkspace();
 
   const [phase, setPhase] = useState<VoicePhase>("idle");
+  const [voiceMode, setVoiceMode] = useState<VoiceModeType>("normal");
+  const [roleOrSubject, setRoleOrSubject] = useState("");
   const [muted, setMuted] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
   const [userCaption, setUserCaption] = useState("");
@@ -90,6 +93,16 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
   const mutedRef = useRef(false);
   const pausedRef = useRef(false);
   const languageRef = useRef<LanguagePreference>(language);
+  const voiceModeRef = useRef<VoiceModeType>(voiceMode);
+  const roleRef = useRef<string>(roleOrSubject);
+
+  useEffect(() => {
+    voiceModeRef.current = voiceMode;
+  }, [voiceMode]);
+
+  useEffect(() => {
+    roleRef.current = roleOrSubject;
+  }, [roleOrSubject]);
 
   useEffect(() => {
     setConvId(activeConversationId);
@@ -231,11 +244,20 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
       setPhase("thinking");
       setErrorText(null);
       try {
+        const subject = roleRef.current.trim() || "Computer Science / General";
+        const mode = voiceModeRef.current;
+        const messageToSend =
+          mode === "viva"
+            ? `[VIVA EXAMINER MODE — Subject: ${subject}] Act as a strict yet encouraging university viva examiner. Ask ONE question at a time. Evaluate the student's answer below briefly (strength + improvement + score out of 10), then immediately ask the next viva question.\n\nStudent says: ${trimmed}`
+            : mode === "interview"
+              ? `[MOCK INTERVIEW MODE — Role: ${subject}] Act as a friendly senior interviewer. Ask ONE realistic interview question at a time. Briefly critique the candidate's answer below with a score out of 10, then ask the next question.\n\nCandidate says: ${trimmed}`
+              : trimmed;
+
         const res = await sendChatMessage(accessToken, {
-          message: trimmed,
+          message: messageToSend,
           conversation_id: convId,
           language_preference: languageRef.current,
-          domain: null,
+          domain: mode === "viva" ? "Study Assistant" : null,
         });
         setConvId(res.conversation_id);
         void refreshConversations();
@@ -480,7 +502,52 @@ export function LiveVoiceMode({ open, onClose }: LiveVoiceModeProps) {
       </div>
 
       {/* Center Breathing Orb Stage */}
-      <div className="flex flex-1 flex-col items-center justify-center gap-8 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 text-center">
+        {/* Voice Mode Switcher Pill */}
+        <div className="flex flex-col items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="Live voice mode"
+            className="inline-flex flex-wrap justify-center rounded-full border border-zinc-800 bg-zinc-900 p-0.5 text-xs font-semibold"
+          >
+            {(
+              [
+                { id: "normal", label: "Normal Chat" },
+                { id: "viva", label: "Viva Examiner" },
+                { id: "interview", label: "Mock Interview" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={voiceMode === opt.id}
+                onClick={() => setVoiceMode(opt.id)}
+                className={`rounded-full px-3.5 py-1.5 transition-colors ${
+                  voiceMode === opt.id
+                    ? "bg-white text-black"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {voiceMode !== "normal" && (
+            <input
+              type="text"
+              value={roleOrSubject}
+              onChange={(e) => setRoleOrSubject(e.target.value)}
+              placeholder={
+                voiceMode === "viva"
+                  ? "Subject (e.g., DBMS, OS, Java)…"
+                  : "Target role (e.g., Software Engineer, Data Analyst)…"
+              }
+              className="h-9 w-72 max-w-[90vw] rounded-full border border-zinc-700 bg-zinc-900 px-4 text-center text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+            />
+          )}
+        </div>
+
         <button
           type="button"
           onClick={handleInterrupt}

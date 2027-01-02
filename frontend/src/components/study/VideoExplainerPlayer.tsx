@@ -3,20 +3,27 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Film,
   FlaskConical,
   Lightbulb,
   Loader2,
+  MessageCircleQuestion,
   Pause,
   Play,
   RotateCcw,
+  Send,
   Trash2,
   Upload,
   Volume2,
+  X,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { usePreferences } from "../../contexts/PreferencesContext";
-import { generateVideoExplainerApi } from "../../services/api";
+import {
+  generateVideoExplainerApi,
+  sendChatMessage,
+} from "../../services/api";
 import type {
   StudyVideoExplainerResponse,
   VideoExplanationStyle,
@@ -91,6 +98,16 @@ export function VideoExplainerPlayer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Export WebM video state
+  const [exportingVideo, setExportingVideo] = useState(false);
+  const [exportProgress, setExportProgress] = useState("");
+
+  // Interactive Ask Doubt on This Slide state
+  const [doubtOpen, setDoubtOpen] = useState(false);
+  const [doubtQuestion, setDoubtQuestion] = useState("");
+  const [doubtAnswer, setDoubtAnswer] = useState<string | null>(null);
+  const [doubtLoading, setDoubtLoading] = useState(false);
 
   useEffect(() => {
     if (initialSourceText) {
@@ -286,6 +303,225 @@ export function VideoExplainerPlayer({
     stopAllAudio();
     setCurrentIdx(clamped);
     setSlideProgress(isPlaying ? 0.05 : 1);
+  };
+
+  const handleOpenDoubt = () => {
+    if (!deck || !deck.slides[currentIdx]) return;
+    stopAllAudio();
+    setIsPlaying(false);
+    setDoubtOpen(true);
+    setDoubtAnswer(null);
+    if (!doubtQuestion.trim()) {
+      setDoubtQuestion(`Can you explain "${deck.slides[currentIdx].title}" in even simpler words?`);
+    }
+  };
+
+  const handleAskDoubtSubmit = async () => {
+    const slide = deck?.slides[currentIdx];
+    if (!slide || !doubtQuestion.trim()) return;
+    if (isBrowserOffline()) {
+      setDoubtAnswer(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
+    if (!accessToken) {
+      setDoubtAnswer("Please sign in to ask a doubt on this slide.");
+      return;
+    }
+    setDoubtLoading(true);
+    try {
+      const ctx = [
+        `Slide ${slide.slide_number}: ${slide.title}`,
+        slide.bullet_points.join(" | "),
+        slide.analogy ? `Analogy: ${slide.analogy}` : "",
+        `Student doubt: ${doubtQuestion.trim()}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const res = await sendChatMessage(accessToken, {
+        message: ctx,
+        conversation_id: null,
+        language_preference: deck?.language ?? language,
+        domain: "Study Assistant",
+      });
+      setDoubtAnswer(res.assistant_message.content);
+    } catch (err) {
+      setDoubtAnswer(err instanceof Error ? err.message : "Could not answer doubt right now.");
+    } finally {
+      setDoubtLoading(false);
+    }
+  };
+
+  const handleExportVideo = async () => {
+    if (!deck || deck.slides.length === 0) return;
+    if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
+      setError("Video export requires MediaRecorder support (try Chrome, Edge, or Firefox).");
+      return;
+    }
+
+    stopAllAudio();
+    setIsPlaying(false);
+    setExportingVideo(true);
+    setExportProgress("Preparing canvas…");
+    setError(null);
+
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1280;
+      canvas.height = 720;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas rendering is unavailable.");
+
+      const stream = canvas.captureStream(24);
+      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+        ? "video/webm;codecs=vp9,opus"
+        : MediaRecorder.isTypeSupported("video/webm")
+          ? "video/webm"
+          : "";
+      const chunks: Blob[] = [];
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      const audioCtx =
+        typeof AudioContext !== "undefined" ? new AudioContext() : null;
+      const audioDest = audioCtx ? audioCtx.createMediaStreamDestination() : null;
+      if (audioDest) {
+        audioDest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+      }
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const donePromise = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => {
+          resolve(new Blob(chunks, { type: "video/webm" }));
+        };
+      });
+
+      const wrapText = (
+        text: string,
+        x: number,
+        y: number,
+        maxWidth: number,
+        lineHeight: number,
+        maxLines = 4
+      ): number => {
+        const words = text.split(/\s+/);
+        let line = "";
+        let curY = y;
+        let lines = 0;
+        for (const word of words) {
+          const test = line ? `${line} ${word}` : word;
+          if (ctx.measureText(test).width > maxWidth && line) {
+            ctx.fillText(line, x, curY);
+            line = word;
+            curY += lineHeight;
+            lines += 1;
+            if (lines >= maxLines - 1) break;
+          } else {
+            line = test;
+          }
+        }
+        if (line && lines < maxLines) {
+          ctx.fillText(line, x, curY);
+          curY += lineHeight;
+        }
+        return curY;
+      };
+
+      const drawSlide = (slideIdx: number) => {
+        const s = deck.slides[slideIdx];
+        ctx.fillStyle = "#09090B";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        // Progress bar
+        ctx.fillStyle = "#27272A";
+        ctx.fillRect(0, 0, canvas.width, 8);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, ((slideIdx + 1) / deck.slides.length) * canvas.width, 8);
+
+        ctx.fillStyle = "#A1A1AA";
+        ctx.font = "600 22px Inter, system-ui, sans-serif";
+        ctx.fillText(deck.title.slice(0, 70), 72, 68);
+        ctx.fillText(`${slideIdx + 1} / ${deck.slides.length}`, 1140, 68);
+
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "700 44px Inter, system-ui, sans-serif";
+        let y = wrapText(s.title, 72, 148, 1136, 54, 2);
+        ctx.fillRect(72, y + 6, 90, 4);
+        y += 58;
+
+        ctx.font = "400 26px Inter, system-ui, sans-serif";
+        ctx.fillStyle = "#E4E4E7";
+        for (const bp of s.bullet_points.slice(0, 3)) {
+          y = wrapText(`• ${bp}`, 72, y, 1120, 36, 2) + 12;
+        }
+
+        if (s.analogy) {
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(72, y + 10, 4, 54);
+          ctx.fillStyle = "#D4D4D8";
+          ctx.font = "italic 23px Inter, system-ui, sans-serif";
+          y = wrapText(s.analogy, 92, y + 36, 1080, 32, 2) + 20;
+        }
+
+        if (s.example_problem) {
+          ctx.fillStyle = "#18181B";
+          ctx.fillRect(72, y + 8, 1136, 140);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.font = "600 22px Inter, system-ui, sans-serif";
+          wrapText(`Example: ${s.example_problem}`, 96, y + 42, 1080, 30, 2);
+          if (s.example_answer) {
+            ctx.font = "700 22px Inter, system-ui, sans-serif";
+            wrapText(`Answer: ${s.example_answer}`, 96, y + 114, 1080, 30, 1);
+          }
+        }
+      };
+
+      recorder.start(200);
+      for (let i = 0; i < deck.slides.length; i += 1) {
+        setExportProgress(`Recording slide ${i + 1} / ${deck.slides.length}…`);
+        drawSlide(i);
+        const s = deck.slides[i];
+        if (s.audio_base64 && audioCtx && audioDest) {
+          try {
+            const binary = atob(s.audio_base64);
+            const buf = new ArrayBuffer(binary.length);
+            const view = new Uint8Array(buf);
+            for (let b = 0; b < binary.length; b += 1) view[b] = binary.charCodeAt(b);
+            const decoded = await audioCtx.decodeAudioData(buf);
+            const src = audioCtx.createBufferSource();
+            src.buffer = decoded;
+            src.connect(audioDest);
+            await new Promise<void>((resolve) => {
+              src.onended = () => resolve();
+              src.start();
+            });
+            continue;
+          } catch {
+            // fallback duration below if decode fails
+          }
+        }
+        await new Promise((r) => window.setTimeout(r, 3200));
+      }
+
+      recorder.stop();
+      const blob = await donePromise;
+      if (audioCtx) void audioCtx.close();
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "sarvaai-explainer.webm";
+      a.click();
+      URL.revokeObjectURL(url);
+      setExportProgress("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export video.");
+      setExportProgress("");
+    } finally {
+      setExportingVideo(false);
+    }
   };
 
   const activeSlide = deck?.slides[currentIdx] ?? null;
@@ -717,7 +953,7 @@ export function VideoExplainerPlayer({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5" role="group" aria-label="Slide selector">
+              <div className="flex items-center gap-1.5" role="group" aria-label="Slide selector">
               {deck.slides.map((s, idx) => (
                 <button
                   key={s.slide_number}
@@ -734,6 +970,87 @@ export function VideoExplainerPlayer({
               ))}
             </div>
           </div>
+
+          {/* Secondary Player Actions: Ask Doubt & Export Video */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-border pt-3">
+            <button
+              type="button"
+              onClick={handleOpenDoubt}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-surface-border bg-surface-bg px-3.5 text-xs font-semibold text-ink-primary hover:bg-surface-subtle"
+            >
+              <MessageCircleQuestion className="h-3.5 w-3.5" aria-hidden="true" />
+              Ask Doubt on This Slide
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleExportVideo()}
+              disabled={exportingVideo}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-neutral-900 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+            >
+              {exportingVideo ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+              )}
+              {exportingVideo ? exportProgress || "Exporting…" : "Export Video (.webm)"}
+            </button>
+          </div>
+
+          {/* Inline Doubt Drawer */}
+          {doubtOpen && (
+            <div className="space-y-3 rounded-xl border border-surface-border bg-surface-bg p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-ink-primary">
+                  Doubt on Slide {currentIdx + 1}: {activeSlide.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDoubtOpen(false)}
+                  aria-label="Close doubt box"
+                  className="rounded-md p-1 text-ink-secondary hover:bg-surface-subtle hover:text-ink-primary"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={doubtQuestion}
+                  onChange={(e) => setDoubtQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleAskDoubtSubmit();
+                    }
+                  }}
+                  placeholder="Ask anything about this slide…"
+                  className="h-9 flex-1 rounded-lg border border-surface-border bg-surface-card px-3 text-xs text-ink-primary placeholder:text-ink-secondary"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAskDoubtSubmit()}
+                  disabled={doubtLoading || !doubtQuestion.trim()}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+                >
+                  {doubtLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+                  )}
+                  Ask
+                </button>
+              </div>
+              {doubtAnswer && (
+                <p
+                  lang={slideLangAttr}
+                  className="whitespace-pre-wrap rounded-lg border border-surface-border bg-surface-card p-3 text-xs leading-relaxed text-ink-primary sm:text-sm"
+                >
+                  {doubtAnswer}
+                </p>
+              )}
+            </div>
+          )}
         </section>
       )}
     </div>

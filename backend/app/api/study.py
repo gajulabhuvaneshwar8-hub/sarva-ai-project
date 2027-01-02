@@ -9,10 +9,20 @@ from fastapi.responses import StreamingResponse
 from app.api.chat import get_ai_orchestrator
 from app.config import Settings, get_settings
 from app.schemas.study import (
+    FlashcardItemResponse,
+    PredictedExamQuestionResponse,
+    QuickQuizQuestionResponse,
+    SimilarProblemRequest,
+    SimilarProblemResponse,
+    StudyFlashcardsRequest,
+    StudyFlashcardsResponse,
     StudyGenerateRequest,
     StudyGenerateResponse,
     StudyMathSolveResponse,
     StudyPdfExportRequest,
+    StudyPredictQuestionsResponse,
+    StudyQuickQuizRequest,
+    StudyQuickQuizResponse,
     StudyStatusResponse,
     StudySummarizeResponse,
     StudyVideoExplainerResponse,
@@ -33,7 +43,15 @@ from app.services.ai.providers import (
     build_llm_provider,
     get_ai_status,
 )
-from app.services.study.math_solver import solve_math_problem
+from app.services.study.math_solver import (
+    generate_similar_math_problem,
+    solve_math_problem,
+)
+from app.services.study.study_tools import (
+    generate_flashcards,
+    generate_quick_quiz,
+    predict_exam_questions,
+)
 from app.services.study.pdf_notes import build_study_notes_pdf
 from app.services.vision.service import (
     VisionPayloadTooLargeError,
@@ -546,6 +564,241 @@ async def study_solve_math(
         language=res.language,  # type: ignore[arg-type]
         source_type=res.source_type,  # type: ignore[arg-type]
         filename=res.filename,
+        provider=res.provider,
+        model=res.model,
+        tokens_used=res.tokens_used,
+        latency_ms=res.latency_ms,
+    )
+
+
+@router.post(
+    "/flashcards",
+    response_model=StudyFlashcardsResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
+async def study_flashcards(
+    payload: StudyFlashcardsRequest,
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
+    provider: LLMProvider = Depends(get_study_llm_provider),
+) -> StudyFlashcardsResponse:
+    """Generate 6-10 crisp flip flashcards from provided text or summary."""
+    if not provider.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI provider is not configured on the server.",
+        )
+    try:
+        res = await generate_flashcards(
+            provider=provider,
+            source_text=payload.text,
+            language=payload.language,
+            count=payload.count,
+        )
+    except ProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Flashcard generation timed out.",
+        ) from exc
+    except ProviderRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Flashcard generation failed due to an upstream AI provider error.",
+        ) from exc
+    return StudyFlashcardsResponse(
+        cards=[
+            FlashcardItemResponse(front=c.front, back=c.back, topic=c.topic)
+            for c in res.cards
+        ],
+        language=res.language,  # type: ignore[arg-type]
+        provider=res.provider,
+        model=res.model,
+        tokens_used=res.tokens_used,
+        latency_ms=res.latency_ms,
+    )
+
+
+@router.post(
+    "/quick-quiz",
+    response_model=StudyQuickQuizResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
+async def study_quick_quiz(
+    payload: StudyQuickQuizRequest,
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
+    provider: LLMProvider = Depends(get_study_llm_provider),
+) -> StudyQuickQuizResponse:
+    """Generate a 5-question instant MCQ quiz from provided text or summary."""
+    if not provider.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI provider is not configured on the server.",
+        )
+    try:
+        res = await generate_quick_quiz(
+            provider=provider,
+            source_text=payload.text,
+            language=payload.language,
+        )
+    except ProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Quiz generation timed out.",
+        ) from exc
+    except ProviderRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Quiz generation failed due to an upstream AI provider error.",
+        ) from exc
+    return StudyQuickQuizResponse(
+        questions=[
+            QuickQuizQuestionResponse(
+                question=q.question,
+                options=q.options,
+                correct_index=q.correct_index,
+                explanation=q.explanation,
+            )
+            for q in res.questions
+        ],
+        language=res.language,  # type: ignore[arg-type]
+        provider=res.provider,
+        model=res.model,
+        tokens_used=res.tokens_used,
+        latency_ms=res.latency_ms,
+    )
+
+
+@router.post(
+    "/similar-problem",
+    response_model=SimilarProblemResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
+async def study_similar_problem(
+    payload: SimilarProblemRequest,
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
+    provider: LLMProvider = Depends(get_study_llm_provider),
+) -> SimilarProblemResponse:
+    """Generate one fresh practice problem matching a solved problem's concept & difficulty."""
+    if not provider.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI provider is not configured on the server.",
+        )
+    try:
+        res = await generate_similar_math_problem(
+            llm_provider=provider,
+            problem_summary=payload.problem_summary,
+            concept=payload.concept,
+            language=payload.language,
+        )
+    except ProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Similar problem generation timed out.",
+        ) from exc
+    except ProviderRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Similar problem generation failed due to an upstream AI provider error.",
+        ) from exc
+    return SimilarProblemResponse(
+        problem=res.problem,
+        hint=res.hint,
+        steps=res.steps,
+        final_answer=res.final_answer,
+        language=res.language,  # type: ignore[arg-type]
+        provider=res.provider,
+        model=res.model,
+        tokens_used=res.tokens_used,
+        latency_ms=res.latency_ms,
+    )
+
+
+@router.post(
+    "/predict-questions",
+    response_model=StudyPredictQuestionsResponse,
+    dependencies=[Depends(user_rate_limit_dependency("expensive"))],
+)
+async def study_predict_questions(
+    file: UploadFile | None = File(default=None),
+    topic: str = Form(default=""),
+    language: str = Form(default="both"),
+    _auth_user: AuthenticatedUser = Depends(get_current_user),
+    provider: LLMProvider = Depends(get_study_llm_provider),
+) -> StudyPredictQuestionsResponse:
+    """Predict important exam questions grouped into 2 / 5 / 10 mark categories."""
+    clean_lang = (language or "both").strip().lower()
+    if clean_lang not in _ALLOWED_LANGS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unsupported language. Allowed values: en, te, both.",
+        )
+
+    title = "Predicted Exam Questions"
+    source_text = topic.strip()
+    if file is not None and file.filename:
+        raw = await file.read(MAX_PDF_UPLOAD_BYTES + 1)
+        try:
+            filename, source_text = extract_text_from_pdf_bytes(
+                filename=file.filename,
+                content_type=file.content_type,
+                data=raw,
+                max_bytes=MAX_PDF_UPLOAD_BYTES,
+            )
+            title = filename.rsplit(".", 1)[0]
+        except StudyPayloadTooLargeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=str(exc),
+            ) from exc
+        except StudyInputValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+    elif len(source_text) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter a topic/syllabus or upload a PDF to predict exam questions.",
+        )
+
+    if not provider.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI provider is not configured on the server.",
+        )
+    try:
+        res = await predict_exam_questions(
+            provider=provider,
+            source_text=source_text,
+            language=clean_lang,
+            title=title,
+        )
+    except ProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Exam question prediction timed out.",
+        ) from exc
+    except ProviderRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Exam question prediction failed due to an upstream AI provider error.",
+        ) from exc
+
+    return StudyPredictQuestionsResponse(
+        title=res.title,
+        short_2_marks=[
+            PredictedExamQuestionResponse(question=q.question, answer_key=q.answer_key)
+            for q in res.short_2_marks
+        ],
+        medium_5_marks=[
+            PredictedExamQuestionResponse(question=q.question, answer_key=q.answer_key)
+            for q in res.medium_5_marks
+        ],
+        essay_10_marks=[
+            PredictedExamQuestionResponse(question=q.question, answer_key=q.answer_key)
+            for q in res.essay_10_marks
+        ],
+        language=res.language,  # type: ignore[arg-type]
         provider=res.provider,
         model=res.model,
         tokens_used=res.tokens_used,

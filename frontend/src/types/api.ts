@@ -606,6 +606,81 @@ export interface StudyMathSolveResponse {
   latency_ms: number;
 }
 
+export interface FlashcardItem {
+  front: string;
+  back: string;
+  topic: string;
+}
+
+export interface StudyFlashcardsResponse {
+  cards: FlashcardItem[];
+  language: "en" | "te" | "both";
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
+export interface QuickQuizQuestion {
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+}
+
+export interface StudyQuickQuizResponse {
+  questions: QuickQuizQuestion[];
+  language: "en" | "te" | "both";
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
+export interface SimilarProblemResponse {
+  problem: string;
+  hint: string;
+  steps: string[];
+  final_answer: string;
+  language: "en" | "te" | "both";
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
+export interface PredictedExamQuestion {
+  question: string;
+  answer_key: string;
+}
+
+export interface StudyPredictQuestionsResponse {
+  title: string;
+  short_2_marks: PredictedExamQuestion[];
+  medium_5_marks: PredictedExamQuestion[];
+  essay_10_marks: PredictedExamQuestion[];
+  language: "en" | "te" | "both";
+  provider: string;
+  model: string;
+  tokens_used: number | null;
+  latency_ms: number;
+}
+
+export interface CodeDryRunStep {
+  step: number;
+  line: number | null;
+  variables: Record<string, string>;
+  output_so_far: string;
+  explanation: string;
+}
+
+export interface CodeDryRunResponse {
+  language: string;
+  summary: string;
+  steps: CodeDryRunStep[];
+  final_output: string;
+}
+
 export interface DocumentStatusConfigResponse {
   ai_configured: boolean;
   ai_provider: string;

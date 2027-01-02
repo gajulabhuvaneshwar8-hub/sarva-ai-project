@@ -68,3 +68,26 @@ class CodeConvertResponse(BaseModel):
     converted_code: str
     notes: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+
+class CodeDryRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: str = Field(..., min_length=1, max_length=20)
+    code: str = Field(..., min_length=1, max_length=65536)
+    language_preference: Literal["en", "te", "both"] = "en"
+
+
+class CodeDryRunStep(BaseModel):
+    step: int
+    line: int | None = None
+    variables: dict[str, str] = Field(default_factory=dict)
+    output_so_far: str = ""
+    explanation: str
+
+
+class CodeDryRunResponse(BaseModel):
+    language: str
+    summary: str
+    steps: list[CodeDryRunStep]
+    final_output: str = ""

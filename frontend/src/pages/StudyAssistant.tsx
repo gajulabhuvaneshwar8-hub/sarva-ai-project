@@ -2,11 +2,14 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   Calculator,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   FileText,
   Film,
   GraduationCap,
+  ListChecks,
   Loader2,
   RotateCcw,
   Sparkles,
@@ -23,8 +26,13 @@ import {
   exportStudyPdfApi,
   fetchStudyStatus,
   generateStudyAnswerApi,
+  predictExamQuestionsApi,
 } from "../services/api";
-import type { StudyGenerateResponse, StudyStatusResponse } from "../types/api";
+import type {
+  StudyGenerateResponse,
+  StudyPredictQuestionsResponse,
+  StudyStatusResponse,
+} from "../types/api";
 import { ModuleHeader } from "../components/common/ModuleHeader";
 import { LanguageSelector } from "../components/common/LanguageSelector";
 import { StructuredMarkdown } from "../components/common/StructuredMarkdown";
@@ -75,6 +83,16 @@ export default function StudyAssistant() {
   const [validationError, setValidationError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Predicted Exam Questions state
+  const [predicted, setPredicted] = useState<StudyPredictQuestionsResponse | null>(null);
+  const [predicting, setPredicting] = useState(false);
+  const [openMarks, setOpenMarks] = useState<Record<"m2" | "m5" | "m10", boolean>>({
+    m2: true,
+    m5: true,
+    m10: true,
+  });
+  const [openAnswerKeys, setOpenAnswerKeys] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     fetchStudyStatus()
@@ -153,6 +171,77 @@ export default function StudyAssistant() {
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     void runGenerate();
+  };
+
+  const handlePredictQuestions = async () => {
+    const trimmedTopic = topic.trim();
+    if (!trimmedTopic || trimmedTopic.length < 3) {
+      setValidationError("Enter a topic or syllabus (at least 3 characters) to predict exam questions.");
+      return;
+    }
+    if (isBrowserOffline()) {
+      setApiError(OFFLINE_CLOUD_MESSAGE);
+      return;
+    }
+    if (!accessToken) {
+      setApiError("Please sign in to predict exam questions.");
+      return;
+    }
+    setValidationError(null);
+    setApiError(null);
+    setPredicting(true);
+    setPredicted(null);
+    try {
+      const data = await predictExamQuestionsApi(accessToken, {
+        topic: subject.trim() ? `${subject.trim()}: ${trimmedTopic}` : trimmedTopic,
+        language,
+      });
+      setPredicted(data);
+      setOpenAnswerKeys({});
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not predict exam questions.");
+    } finally {
+      setPredicting(false);
+    }
+  };
+
+  const handleDownloadPredictedPdf = async () => {
+    if (!accessToken || !predicted) return;
+    setExportingPdf(true);
+    try {
+      const blob = await exportStudyPdfApi(accessToken, {
+        title: predicted.title,
+        subtitle: `Predicted Exam Questions (2 / 5 / 10 Marks) · ${predicted.language.toUpperCase()}`,
+        language: predicted.language,
+        sections: [
+          {
+            heading: "2-Mark Short Questions",
+            body: "",
+            items: predicted.short_2_marks.map((q, i) => `${i + 1}. ${q.question} — Key: ${q.answer_key}`),
+          },
+          {
+            heading: "5-Mark Medium Questions",
+            body: "",
+            items: predicted.medium_5_marks.map((q, i) => `${i + 1}. ${q.question} — Key: ${q.answer_key}`),
+          },
+          {
+            heading: "10-Mark Essay Questions",
+            body: "",
+            items: predicted.essay_10_marks.map((q, i) => `${i + 1}. ${q.question} — Key: ${q.answer_key}`),
+          },
+        ],
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "sarvaai-predicted-questions.pdf";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not export PDF.");
+    } finally {
+      setExportingPdf(false);
+    }
   };
 
   const handleCopyFull = () => {
@@ -454,6 +543,20 @@ export default function StudyAssistant() {
               {loading ? "Generating Study Answer…" : "Generate Study Answer"}
             </button>
 
+            <button
+              type="button"
+              onClick={() => void handlePredictQuestions()}
+              disabled={predicting || loading || (status !== null && !status.configured)}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-surface-border bg-surface-bg px-5 text-sm font-semibold text-ink-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {predicting ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <ListChecks className="h-4 w-4" aria-hidden="true" />
+              )}
+              {predicting ? "Predicting…" : "Predict Exam Questions"}
+            </button>
+
             <span className="text-xs text-ink-secondary">
               {track === "btech" ? "BTech" : "MBA"} · {mode}
             </span>
@@ -462,6 +565,97 @@ export default function StudyAssistant() {
       </form>
 
       {apiError && <ErrorState title="Could not generate study answer" message={apiError} />}
+
+      {predicted && (
+        <section
+          lang={predicted.language === "te" ? "te" : undefined}
+          className="space-y-4 rounded-2xl border border-surface-border bg-surface-card p-6 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border pb-3">
+            <div>
+              <h2 className="text-base font-semibold text-ink-primary">{predicted.title}</h2>
+              <p className="text-xs text-ink-secondary">
+                Predicted 2 / 5 / 10 mark exam questions with toggleable answer keys
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleDownloadPredictedPdf()}
+              disabled={exportingPdf}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-neutral-900 px-3 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+            >
+              {exportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+              )}
+              Download PDF
+            </button>
+          </div>
+
+          {(
+            [
+              { key: "m2", label: "2 Marks — Short Questions", items: predicted.short_2_marks },
+              { key: "m5", label: "5 Marks — Medium Questions", items: predicted.medium_5_marks },
+              { key: "m10", label: "10 Marks — Essay Questions", items: predicted.essay_10_marks },
+            ] as const
+          ).map(({ key, label, items }) => (
+            <div key={key} className="rounded-xl border border-surface-border bg-surface-bg">
+              <button
+                type="button"
+                aria-expanded={openMarks[key]}
+                onClick={() => setOpenMarks((prev) => ({ ...prev, [key]: !prev[key] }))}
+                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-ink-primary"
+              >
+                <span>
+                  {label} ({items.length})
+                </span>
+                {openMarks[key] ? (
+                  <ChevronUp className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+                )}
+              </button>
+              {openMarks[key] && (
+                <div className="space-y-2.5 border-t border-surface-border p-4">
+                  {items.map((item, idx) => {
+                    const ansKey = `${key}-${idx}`;
+                    const showKey = Boolean(openAnswerKeys[ansKey]);
+                    return (
+                      <div
+                        key={ansKey}
+                        className="space-y-1.5 rounded-lg border border-surface-border bg-surface-card p-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <p className="text-sm font-medium text-ink-primary">
+                            {idx + 1}. {item.question}
+                          </p>
+                          {item.answer_key && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenAnswerKeys((prev) => ({ ...prev, [ansKey]: !prev[ansKey] }))
+                              }
+                              className="shrink-0 rounded-md border border-surface-border px-2 py-0.5 text-[11px] font-medium text-ink-secondary hover:text-ink-primary"
+                            >
+                              {showKey ? "Hide Key" : "Answer Key"}
+                            </button>
+                          )}
+                        </div>
+                        {showKey && item.answer_key && (
+                          <p className="whitespace-pre-wrap border-t border-surface-border pt-2 text-xs leading-relaxed text-ink-secondary">
+                            {item.answer_key}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
 
       {loading ? (
         <LoadingSkeleton lines={6} />

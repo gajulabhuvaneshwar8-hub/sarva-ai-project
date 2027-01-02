@@ -483,6 +483,135 @@ async def test_natural_tts_tier_fallback_order(monkeypatch: pytest.MonkeyPatch) 
     assert calls == ["gemini", "elevenlabs", "edge-tts"]
 
 
+async def test_study_flashcards_quiz_similar_predict_and_code_dry_run(
+    async_client: AsyncClient,
+) -> None:
+    from app.api.code import get_code_llm_provider
+
+    app.dependency_overrides[get_settings] = lambda: _settings()
+    headers = {"Authorization": f"Bearer {_token()}"}
+
+    # 1. Flashcards
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(
+        json.dumps(
+            {
+                "cards": [
+                    {"front": "What is 1NF?", "back": "Atomic column values.", "topic": "DBMS"},
+                    {"front": "What is 2NF?", "back": "No partial dependency.", "topic": "DBMS"},
+                ]
+            }
+        )
+    )
+    fc_resp = await async_client.post(
+        "/api/v1/study/flashcards",
+        headers=headers,
+        json={"text": "DBMS normalization covers 1NF, 2NF, 3NF and BCNF rules.", "language": "en", "count": 6},
+    )
+    assert fc_resp.status_code == 200
+    assert len(fc_resp.json()["cards"]) == 2
+
+    # 2. Quick Quiz (5 MCQs)
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(
+        json.dumps(
+            {
+                "questions": [
+                    {
+                        "question": f"Sample Q{i}?",
+                        "options": ["A", "B", "C", "D"],
+                        "correct_index": 1,
+                        "explanation": "B is correct.",
+                    }
+                    for i in range(1, 6)
+                ]
+            }
+        )
+    )
+    q_resp = await async_client.post(
+        "/api/v1/study/quick-quiz",
+        headers=headers,
+        json={"text": "DBMS normalization covers 1NF, 2NF, 3NF and BCNF rules.", "language": "en"},
+    )
+    assert q_resp.status_code == 200
+    assert len(q_resp.json()["questions"]) == 5
+
+    # 3. Similar Math Problem
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(
+        json.dumps(
+            {
+                "problem": "Differentiate 2x^3 + 5x.",
+                "hint": "Use the power rule term by term.",
+                "steps": ["d/dx(2x^3)=6x^2", "d/dx(5x)=5"],
+                "final_answer": "6x^2 + 5",
+            }
+        )
+    )
+    sim_resp = await async_client.post(
+        "/api/v1/study/similar-problem",
+        headers=headers,
+        json={"problem_summary": "Differentiate x^3 + 2x", "concept": "Power rule", "language": "en"},
+    )
+    assert sim_resp.status_code == 200
+    assert sim_resp.json()["final_answer"] == "6x^2 + 5"
+
+    # 4. Predict Exam Questions (2 / 5 / 10 Marks)
+    app.dependency_overrides[get_study_llm_provider] = lambda: _FakeLLM(
+        json.dumps(
+            {
+                "title": "DBMS Exam Predictions",
+                "short_2_marks": [{"question": "Define primary key.", "answer_key": "Unique + NOT NULL."}],
+                "medium_5_marks": [{"question": "Explain 3NF.", "answer_key": "No transitive dependency."}],
+                "essay_10_marks": [{"question": "Compare ACID properties.", "answer_key": "A, C, I, D with examples."}],
+            }
+        )
+    )
+    pred_resp = await async_client.post(
+        "/api/v1/study/predict-questions",
+        headers=headers,
+        data={"topic": "DBMS Unit 3 Normalization & Transactions", "language": "en"},
+    )
+    assert pred_resp.status_code == 200
+    pred = pred_resp.json()
+    assert len(pred["short_2_marks"]) == 1
+    assert len(pred["medium_5_marks"]) == 1
+    assert len(pred["essay_10_marks"]) == 1
+
+    # 5. Code Dry-Run Visualizer
+    app.dependency_overrides[get_code_llm_provider] = lambda: _FakeLLM(
+        json.dumps(
+            {
+                "summary": "Adds two integers and prints the result.",
+                "steps": [
+                    {
+                        "step": 1,
+                        "line": 1,
+                        "variables": {"a": "2"},
+                        "output_so_far": "",
+                        "explanation": "Assigns 2 to a.",
+                    },
+                    {
+                        "step": 2,
+                        "line": 2,
+                        "variables": {"a": "2", "b": "3"},
+                        "output_so_far": "5",
+                        "explanation": "Prints a + b.",
+                    },
+                ],
+                "final_output": "5",
+            }
+        )
+    )
+    dr_resp = await async_client.post(
+        "/api/v1/code/dry-run",
+        headers=headers,
+        json={"language": "python", "code": "a = 2\nprint(a + 3)", "language_preference": "en"},
+    )
+    assert dr_resp.status_code == 200
+    dr = dr_resp.json()
+    assert dr["final_output"] == "5"
+    assert len(dr["steps"]) == 2
+    assert dr["steps"][1]["variables"]["b"] == "3"
+
+
 async def test_study_explain_video_worked_example_and_source_text(
     async_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
