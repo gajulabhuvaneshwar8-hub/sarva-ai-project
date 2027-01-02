@@ -251,6 +251,13 @@ class StudyRoadmapRequest(BaseModel):
     language: Literal["en", "te", "both"] = "both"
 
 
+class RoadmapResourceResponse(BaseModel):
+    title: str
+    type: Literal["video", "docs", "practice"]
+    url: str
+    description: str
+
+
 class RoadmapMilestoneResponse(BaseModel):
     id: str
     phase_title: str
@@ -259,6 +266,7 @@ class RoadmapMilestoneResponse(BaseModel):
     skills: list[str]
     practice_task: str
     mini_project_idea: str
+    resources: list[RoadmapResourceResponse] = Field(default_factory=list)
 
 
 class StudyRoadmapResponse(BaseModel):

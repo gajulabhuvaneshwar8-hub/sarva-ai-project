@@ -392,7 +392,20 @@ export function saveRoadmapState(
 }
 
 export function readRoadmapState(): CachedRoadmapState | null {
-  return safeRead<CachedRoadmapState | null>(KEYS.roadmap, null);
+  const cached = safeRead<CachedRoadmapState | null>(KEYS.roadmap, null);
+  if (!cached || !cached.roadmap || !Array.isArray(cached.roadmap.milestones)) {
+    return cached;
+  }
+  return {
+    ...cached,
+    roadmap: {
+      ...cached.roadmap,
+      milestones: cached.roadmap.milestones.map((m) => ({
+        ...m,
+        resources: Array.isArray(m.resources) ? m.resources : [],
+      })),
+    },
+  };
 }
 
 /* ---------- Offline On-Device Summarizer & Keyword Extractor ---------- */

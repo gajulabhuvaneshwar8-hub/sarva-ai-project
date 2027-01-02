@@ -707,6 +707,13 @@ export interface StudyMindMapResponse {
   latency_ms: number;
 }
 
+export interface RoadmapResource {
+  title: string;
+  type: "video" | "docs" | "practice";
+  url: string;
+  description: string;
+}
+
 export interface RoadmapMilestone {
   id: string;
   phase_title: string;
@@ -715,6 +722,7 @@ export interface RoadmapMilestone {
   skills: string[];
   practice_task: string;
   mini_project_idea: string;
+  resources?: RoadmapResource[];
 }
 
 export interface StudyRoadmapResponse {

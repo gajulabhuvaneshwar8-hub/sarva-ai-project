@@ -15,6 +15,7 @@ from app.schemas.study import (
     PredictedExamQuestionResponse,
     QuickQuizQuestionResponse,
     RoadmapMilestoneResponse,
+    RoadmapResourceResponse,
     SimilarProblemRequest,
     SimilarProblemResponse,
     StudyFlashcardsRequest,
@@ -962,6 +963,15 @@ async def study_roadmap(
                 skills=m.skills,
                 practice_task=m.practice_task,
                 mini_project_idea=m.mini_project_idea,
+                resources=[
+                    RoadmapResourceResponse(
+                        title=r.title,
+                        type=r.type,  # type: ignore[arg-type]
+                        url=r.url,
+                        description=r.description,
+                    )
+                    for r in m.resources
+                ],
             )
             for m in res.milestones
         ],

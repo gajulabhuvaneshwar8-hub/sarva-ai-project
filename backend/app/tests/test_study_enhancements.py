@@ -696,6 +696,26 @@ async def test_study_mind_map_and_roadmap(async_client: AsyncClient) -> None:
                         "skills": ["HTML", "CSS", "JavaScript"],
                         "practice_task": "Build a responsive portfolio page.",
                         "mini_project_idea": "Task Tracker UI",
+                        "resources": [
+                            {
+                                "title": "HTML CSS JS Full Course",
+                                "type": "video",
+                                "url": "https://www.youtube.com/watch?v=deadfakeid123",
+                                "description": "Watch fundamentals visually.",
+                            },
+                            {
+                                "title": "MDN Web Docs",
+                                "type": "docs",
+                                "url": "https://developer.mozilla.org/en-US/docs",
+                                "description": "Core reference documentation.",
+                            },
+                            {
+                                "title": "JavaScript Exercises",
+                                "type": "practice",
+                                "url": "https://www.hackerrank.com/domains",
+                                "description": "Hands-on coding drills.",
+                            },
+                        ],
                     },
                     {
                         "id": "m2",
@@ -725,6 +745,15 @@ async def test_study_mind_map_and_roadmap(async_client: AsyncClient) -> None:
     assert rm["goal"] == "Full-Stack Developer"
     assert rm["total_weeks"] == 4
     assert len(rm["milestones"]) == 2
+    # Anti-404 safeguard converts hallucinated YouTube deep link to safe search URL
+    m1_res = rm["milestones"][0]["resources"]
+    assert {r["type"] for r in m1_res} == {"video", "docs", "practice"}
+    assert m1_res[0]["url"].startswith("https://www.youtube.com/results?search_query=")
+    assert all(r["url"].startswith("https://") for r in m1_res)
+    # Missing resources on m2 are automatically populated with 3 valid HTTPS fallbacks
+    m2_res = rm["milestones"][1]["resources"]
+    assert {r["type"] for r in m2_res} == {"video", "docs", "practice"}
+    assert all(r["url"].startswith("https://") for r in m2_res)
 
 
 async def test_study_explain_video_worked_example_and_source_text(

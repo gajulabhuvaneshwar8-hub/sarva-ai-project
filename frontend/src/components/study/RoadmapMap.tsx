@@ -1,24 +1,29 @@
 import { useState, type FormEvent } from "react";
 import {
+  BookOpen,
   Check,
   CheckCircle2,
   Circle,
+  Code2,
   Copy,
   Download,
+  ExternalLink,
   Loader2,
   MapPin,
   Route,
+  Youtube,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { usePreferences } from "../../contexts/PreferencesContext";
 import { generateRoadmapApi } from "../../services/api";
-import type { StudyRoadmapResponse } from "../../types/api";
+import type { RoadmapResource, StudyRoadmapResponse } from "../../types/api";
 import {
   isBrowserOffline,
   OFFLINE_CLOUD_MESSAGE,
   readRoadmapState,
   saveRoadmapState,
 } from "../../utils/offlineStorage";
+import { isSafeUrl } from "../../utils/url";
 import { LanguageSelector } from "../common/LanguageSelector";
 import { ErrorState, LoadingSkeleton } from "../common/StateViews";
 
@@ -109,6 +114,9 @@ export function RoadmapMap() {
         m.skills.length > 0 ? `  - Skills: ${m.skills.join(", ")}` : "",
         m.practice_task ? `  - Practice: ${m.practice_task}` : "",
         m.mini_project_idea ? `  - Mini-Project: ${m.mini_project_idea}` : "",
+        ...(m.resources ?? [])
+          .filter((r) => isSafeUrl(r.url))
+          .map((r) => `  - [${r.type.toUpperCase()}] [${r.title}](${r.url}) — ${r.description}`),
       ]),
     ];
     return lines.filter((l) => l !== "").join("\n");
@@ -382,6 +390,57 @@ export function RoadmapMap() {
                         </div>
                       )}
                     </div>
+
+                    {m.resources && m.resources.length > 0 && (
+                      <div className="space-y-1.5 border-t border-surface-border/70 pt-2.5">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
+                          Free Resources
+                        </span>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                          {m.resources.map((res: RoadmapResource, rIdx: number) => {
+                            if (!isSafeUrl(res.url)) return null;
+                            const Icon =
+                              res.type === "video"
+                                ? Youtube
+                                : res.type === "docs"
+                                  ? BookOpen
+                                  : Code2;
+                            const typeLabel =
+                              res.type === "video"
+                                ? "Video"
+                                : res.type === "docs"
+                                  ? "Docs"
+                                  : "Practice";
+                            return (
+                              <a
+                                key={`${m.id}-${res.type}-${rIdx}`}
+                                href={res.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group flex flex-col gap-1 rounded-lg border border-surface-border bg-surface-card p-2.5 text-xs transition-colors hover:border-neutral-900 hover:bg-surface-subtle dark:hover:border-white"
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="inline-flex items-center gap-1 font-semibold text-ink-primary">
+                                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    {typeLabel}
+                                  </span>
+                                  <ExternalLink
+                                    className="h-3 w-3 shrink-0 text-ink-secondary group-hover:text-ink-primary"
+                                    aria-hidden="true"
+                                  />
+                                </div>
+                                <span className="line-clamp-1 font-medium text-ink-primary">
+                                  {res.title}
+                                </span>
+                                <span className="line-clamp-2 text-[11px] leading-snug text-ink-secondary">
+                                  {res.description}
+                                </span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </li>
               );
